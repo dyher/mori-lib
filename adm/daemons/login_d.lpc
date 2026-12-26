@@ -47,8 +47,10 @@ void on_check(int conn, mapping packet) {
     if (acct["status"] == 4) { fail_close(conn, 17); return; }
     if (acct["status"] == 0x12) { fail_close(conn, 18); return; }
     string ip = mmorpg_env("MORI_PUBLIC_IP", "127.0.0.1");
-    int game_port = 2012;
-    sscanf(mmorpg_env("MORI_GAME_PORT", "2012"), "%d", game_port);
+    // token 權轉移：驗證成功發 game scope token，game manager 兌換
+    load_object(MANAGER_D)->token_issue("game", f["id"], 300);
+    int game_port = load_object(MANAGER_D)->query_port("game", 2012);
+    sscanf(mmorpg_env("MORI_GAME_PORT", "" + game_port), "%d", game_port);
     write("[mori-login] " + f["id"] + " ok\n");
     // cmd16 每台 72B：IP@+32、port u16@+64【實測偏移】
     mmorpg_conn_send(conn, 16, ([ "count": 1, "servers": ({
