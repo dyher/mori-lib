@@ -244,8 +244,11 @@ def main():
     assert "末日聖戰".encode() in body and b"www client" in body, body[:200]
     print(f"  ok index.html {len(body)}B")
     missing = []
+    assert b"sprite_manifest.json" in body, "index 未接 sprite manifest"
     for asset in ("loginbg.png", "map1.png", "map1.json",
-                  "body_male1.png", "manifest.json"):
+                  "body_male1.png", "manifest.json",
+                  "sprite_manifest.json", "sprites/body_male1.png",
+                  "sprites/head_male1.png", "sprites/m_a01_2.png"):
         status, _head, body = http_get("/assets/" + asset)
         if status == 404:
             missing.append(asset)

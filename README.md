@@ -48,6 +48,7 @@ dotnet <NeolithSharp>/neolith-sharp.dll -f config.mori
 python3 tools/mori_client_e2e.py   # 模擬 client 全流程（TCP）
 python3 tools/mori_ws_e2e.py       # www/WS 全流程（HTTP+wsproxy）
 python3 tools/convert_mori_assets.py  # 重產 www/assets（只讀 client，不執行 exe）
+python3 tools/convert_mori_sprites.py # 重產 sprite 真幀 PNG+manifest（同上）
 ```
 
 env：MORI_LOGIN_PORT / MORI_GAME_PORT / MORI_PUBLIC_IP /
@@ -61,10 +62,11 @@ MORI_WWW_PORT（預設 18083，0 停用）/ MORI_WS_PORT（預設 5996，
    登入→選伺服器→角色列表（可創角 cmd32/刪角 cmd34）→
    選角 cmd31 進圖（出生圖 Map01【推斷】，出生 100,100）。
 3. 操作：點格子或方向鍵/WASD 移動、點怪物攻擊、點 NPC
-   對話、聊天框 Enter 送出；NPC/怪物名稱色點與 HP 條、
-   玩家圖 assets/body_male1.png、地圖 assets/map1.png+json、
-   登入背景 assets/loginbg.png（LoginBG1_800，800×600）。
-   背包/裝備/技能/勢力為骨架面板。
+   對話、聊天框 Enter 送出；怪物 def_id 真幀、玩家 body+head
+   八向站/走播幀（sprite_manifest.json 懶載入，未對映/未載入
+   fallback 色點）、NPC 名稱色點與 HP 條、地圖
+   assets/map1.png+json、登入背景 assets/loginbg.png
+   （LoginBG1_800，800×600）。背包/裝備/技能/勢力為骨架面板。
 4. 區網開啟：server 設 `MORI_PUBLIC_IP=<區網IP>`，並以該 IP
    開頁（wsproxy 白名單 127.0.0.1/localhost/MORI_PUBLIC_IP
    × login/game 實際 port）。port 覆寫時頁面可用
@@ -83,6 +85,28 @@ MORI_WWW_PORT（預設 18083，0 停用）/ MORI_WS_PORT（預設 5996，
 （`/mercenary`，上限依官階、將軍 100）攻城結算、戰場
 （`/battlefield` PVP 標記/結算）骨架接線，www 同步按鈕面板。
 驗證：`tools/mori_content_e2e.py` + 既有 client/ws e2e 全通。
+
+## sprite 真幀（2026-12-26）
+
+`tools/convert_mori_sprites.py`：.cd 動畫表列數同神劍
+（cd1/2/3/8=208、cd4=120、cd5/9=832、cd6=8、cd7=128，
+487 檔全驗證引用恰 0..count-1），packed rect 逐幀切分、
+純黑 color-key 去背。產出 `www/assets/sprites/` 133 張 PNG
+（怪物全量 129 + 玩家 body/head 男女 4，9,231,351B）+
+`www/assets/sprite_manifest.json`（1,585,550B，幀總數
+40,969）。def_id 對映依 Client.exe 內 300 筆怪物名表序
+（A01-A17/B01-B20/C01-C26/D01-D12 各 _1.._4，族基底
+A0/B68/C148/D252；index=def_id【推斷】，未反組譯引用處）：
+對映 212/300（high 130 含 M_C22_4 與 M_C21_4 cd
+byte-identical 共用、low 同組共用 82、未對映 88）；
+MonsterCache 118 def 中同名 58/共用 31/全組無檔 29
+（A16/A17/B06/B19/B20/C01/C09/C24 疑 patch 缺檔），
+出生覆蓋 1023/1208。怪物 stand=layer*4+dir（列 0-31）、
+walk=32+layer*4+dir（列 32-63，layer 0..7）、玩家八向
+站列 0-7/走列 8-15 + head dy-45，方向序目測推斷；
+列 64+ 其他動作未接線，NPC 維持色點。驗證：JS 語法檢查、
+manifest 幀座標全在 PNG 內、ws e2e（含 sprite 資產 GET）
+與 client e2e 全通；瀏覽器實機未測。
 
 ## 內容種子（萃取來源）
 
@@ -107,6 +131,7 @@ MORI_WWW_PORT（預設 18083，0 停用）/ MORI_WS_PORT（預設 5996，
 分頁摘要 op246/265/266 與地面物品 op280 形狀仍為骨架推斷
 （與實測推進量 246=4、265/266=4+4n 不符，待後批校準）；
 www client 瀏覽器未實測（JS 語法檢查 + WS e2e 驗證協定面）；
-地圖名未萃取、格值語意與 body sheet 格切分未解析；
+地圖名未萃取、格值語意未解析；sprite def 對映 index=def_id、
+方向序與 head dy-45 為推斷（見 sprite 真幀節）；
 HP/MP 與怪物 HP server 未下發（www 顯示骨架預設/只畫框）；
 Patch server（11040）未做。
