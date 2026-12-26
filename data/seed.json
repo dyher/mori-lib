@@ -1,0 +1,380 @@
+{
+ "spawn": {
+  "map": 1,
+  "map_name": "出生圖 Map01【推斷】",
+  "x": 100,
+  "y": 100
+ },
+ "maps": [
+  {
+   "id": 0,
+   "name": "Map00",
+   "name_big5_hex": "4d61703030"
+  },
+  {
+   "id": 1,
+   "name": "Map01",
+   "name_big5_hex": "4d61703031"
+  },
+  {
+   "id": 2,
+   "name": "Map02",
+   "name_big5_hex": "4d61703032"
+  },
+  {
+   "id": 3,
+   "name": "Map03",
+   "name_big5_hex": "4d61703033"
+  },
+  {
+   "id": 4,
+   "name": "Map04",
+   "name_big5_hex": "4d61703034"
+  },
+  {
+   "id": 5,
+   "name": "Map05",
+   "name_big5_hex": "4d61703035"
+  },
+  {
+   "id": 6,
+   "name": "Map06",
+   "name_big5_hex": "4d61703036"
+  },
+  {
+   "id": 7,
+   "name": "Map07",
+   "name_big5_hex": "4d61703037"
+  },
+  {
+   "id": 8,
+   "name": "Map08",
+   "name_big5_hex": "4d61703038"
+  },
+  {
+   "id": 9,
+   "name": "Map09",
+   "name_big5_hex": "4d61703039"
+  },
+  {
+   "id": 10,
+   "name": "Map10",
+   "name_big5_hex": "4d61703130"
+  },
+  {
+   "id": 11,
+   "name": "Map11",
+   "name_big5_hex": "4d61703131"
+  },
+  {
+   "id": 12,
+   "name": "Map12",
+   "name_big5_hex": "4d61703132"
+  },
+  {
+   "id": 13,
+   "name": "Map13",
+   "name_big5_hex": "4d61703133"
+  },
+  {
+   "id": 14,
+   "name": "Map14",
+   "name_big5_hex": "4d61703134"
+  },
+  {
+   "id": 15,
+   "name": "Map15",
+   "name_big5_hex": "4d61703135"
+  },
+  {
+   "id": 16,
+   "name": "Map16",
+   "name_big5_hex": "4d61703136"
+  },
+  {
+   "id": 17,
+   "name": "Map17",
+   "name_big5_hex": "4d61703137"
+  },
+  {
+   "id": 18,
+   "name": "Map18",
+   "name_big5_hex": "4d61703138"
+  },
+  {
+   "id": 19,
+   "name": "Map19",
+   "name_big5_hex": "4d61703139"
+  },
+  {
+   "id": 20,
+   "name": "Map20",
+   "name_big5_hex": "4d61703230"
+  },
+  {
+   "id": 21,
+   "name": "Map21",
+   "name_big5_hex": "4d61703231"
+  },
+  {
+   "id": 22,
+   "name": "Map22",
+   "name_big5_hex": "4d61703232"
+  },
+  {
+   "id": 23,
+   "name": "Map23",
+   "name_big5_hex": "4d61703233"
+  },
+  {
+   "id": 24,
+   "name": "Map24",
+   "name_big5_hex": "4d61703234"
+  },
+  {
+   "id": 25,
+   "name": "Map25",
+   "name_big5_hex": "4d61703235"
+  },
+  {
+   "id": 26,
+   "name": "Map26",
+   "name_big5_hex": "4d61703236"
+  },
+  {
+   "id": 27,
+   "name": "Map27",
+   "name_big5_hex": "4d61703237"
+  },
+  {
+   "id": 28,
+   "name": "Map28",
+   "name_big5_hex": "4d61703238"
+  },
+  {
+   "id": 29,
+   "name": "Map29",
+   "name_big5_hex": "4d61703239"
+  },
+  {
+   "id": 30,
+   "name": "Map30",
+   "name_big5_hex": "4d61703330"
+  },
+  {
+   "id": 31,
+   "name": "Map31",
+   "name_big5_hex": "4d61703331"
+  },
+  {
+   "id": 32,
+   "name": "Map32",
+   "name_big5_hex": "4d61703332"
+  }
+ ],
+ "npcs": [
+  {
+   "id": 2001,
+   "name": "新手導師",
+   "name_big5_hex": "b773a4e2bec9ae76",
+   "x": 102,
+   "y": 100,
+   "def_id": 1
+  },
+  {
+   "id": 2002,
+   "name": "商會會長",
+   "name_big5_hex": "b0d3b77cb77caaf8",
+   "x": 105,
+   "y": 102,
+   "def_id": 2
+  },
+  {
+   "id": 2003,
+   "name": "基礎技能導師",
+   "name_big5_hex": "b0f2c2a6a7deafe0bec9ae76",
+   "x": 98,
+   "y": 103,
+   "def_id": 3
+  },
+  {
+   "id": 2004,
+   "name": "陣營總管",
+   "name_big5_hex": "b07dc0e7c160bade",
+   "x": 103,
+   "y": 106,
+   "def_id": 4
+  }
+ ],
+ "monsters": [
+  {
+   "id": 3001,
+   "name": "女強盜",
+   "name_big5_hex": "a46bb16ab573",
+   "x": 110,
+   "y": 105,
+   "def_id": 1,
+   "hp": 30,
+   "exp": 20,
+   "drop_item": 1,
+   "atk": 3
+  },
+  {
+   "id": 3002,
+   "name": "魔僵屍",
+   "name_big5_hex": "c55dbbf8abcd",
+   "x": 115,
+   "y": 108,
+   "def_id": 2,
+   "hp": 60,
+   "exp": 50,
+   "drop_item": 7,
+   "atk": 3
+  }
+ ],
+ "items_sample": [
+  {
+   "id": 1,
+   "name": "醃肉麵包"
+  },
+  {
+   "id": 2,
+   "name": "保存燻肉"
+  },
+  {
+   "id": 3,
+   "name": "肉點心"
+  },
+  {
+   "id": 4,
+   "name": "熱狗"
+  },
+  {
+   "id": 5,
+   "name": "糖漬水果"
+  },
+  {
+   "id": 6,
+   "name": "水煮蛋"
+  },
+  {
+   "id": 7,
+   "name": "烤雞"
+  },
+  {
+   "id": 8,
+   "name": "烤肉"
+  },
+  {
+   "id": 9,
+   "name": "串烤狐狸肉"
+  },
+  {
+   "id": 10,
+   "name": "串烤山豬肉"
+  },
+  {
+   "id": 71,
+   "name": "初心短劍"
+  },
+  {
+   "id": 72,
+   "name": "祝福拳套"
+  },
+  {
+   "id": 1614,
+   "name": "長劍"
+  },
+  {
+   "id": 1701,
+   "name": "祝福拳套"
+  },
+  {
+   "id": 1801,
+   "name": "新手短弓"
+  }
+ ],
+ "skills_sample": [
+  {
+   "id": 1,
+   "name": "武器技巧"
+  },
+  {
+   "id": 2,
+   "name": "搏擊技巧"
+  },
+  {
+   "id": 3,
+   "name": "投擲技巧"
+  },
+  {
+   "id": 4,
+   "name": "冥想學"
+  },
+  {
+   "id": 5,
+   "name": "體力回復"
+  },
+  {
+   "id": 6,
+   "name": "閃避術"
+  },
+  {
+   "id": 7,
+   "name": "神行術"
+  },
+  {
+   "id": 8,
+   "name": "盜賊學"
+  },
+  {
+   "id": 9,
+   "name": "神聖學"
+  },
+  {
+   "id": 10,
+   "name": "魔法學"
+  },
+  {
+   "id": 11,
+   "name": "暗黑學"
+  },
+  {
+   "id": 12,
+   "name": "麻痺學"
+  },
+  {
+   "id": 13,
+   "name": "人體學"
+  },
+  {
+   "id": 14,
+   "name": "交易買賣"
+  },
+  {
+   "id": 15,
+   "name": "聖光信仰"
+  },
+  {
+   "id": 16,
+   "name": "星座學"
+  },
+  {
+   "id": 17,
+   "name": "魔法天命"
+  },
+  {
+   "id": 18,
+   "name": "鷹眼"
+  },
+  {
+   "id": 19,
+   "name": "魔法彈"
+  },
+  {
+   "id": 20,
+   "name": "自刺"
+  }
+ ],
+ "note": "NPC 名來自 Data/NPC_*.cd5 檔頭 Big5 貼圖名（去編輯用/人類方後綴）、怪物名來自 Data/M_*.cd9 檔頭（女強盜/魔僵屍）；物品/技能名來自 Item.ctn/Skill.ctn 萃取。地圖名未萃取（僅 Map00..32 檔名），出生圖 Map01 與 NPC/怪物座標、HP/exp/掉落皆【推斷種子】，不在 client。"
+}

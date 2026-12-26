@@ -1,0 +1,19 @@
+# 末日聖戰重寫骨架（NeolithSharp driver + LPC，shenjian-lib 平移）。
+# 啟動（在 mori-lib 目錄）：
+#   dotnet <NeolithSharp>/neolith-sharp.dll -f config.mori
+# Login :11043（IPData.ini 實測）  Game :2012【弱推斷，未實測】
+# Patch :11040（IPData.ini）本骨架不開 Patch server。
+# www :18083 / wsproxy :5996（避開神劍 18082/5997，見 adm/boot.lpc）
+name : FWWonline
+mud ip : 0.0.0.0
+port number : 0
+mudlib directory : .
+master file : /adm/obj/master
+simulated efun file : /adm/simul_efun
+log directory : /log
+include directories : /include
+global include file : <globals.h>
+default fail message : What?
+maximum evaluation cost : 3000000
+maximum call depth : 100
+heartbeat interval : 1

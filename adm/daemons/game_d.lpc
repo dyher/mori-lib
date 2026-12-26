@@ -1,0 +1,563 @@
+// 末日聖戰 Game (:2012【弱推斷，未實測】，金鑰 FWWSYSUS(8B)/
+// marker 0x00【實測】)：server 主動 cmd5 magic "This Is FWW Game
+// Server"(payload 27) -> client cmd5 HELLO+版本3B(payload 33) ->
+// cmd6 "isliu" -> cmd7 再驗 -> cmd33/角色列表 cmd30(2x36B) ->
+// 選角 cmd31(slot)/創角 cmd32(slot+36B)/刪角 cmd34【AO 編號，
+// 與神劍相反，實測】-> 狀態20 送 210(payload 888)/cmd43 211(784)/
+// cmd42 分頁 -> cmd44 進世界 AOI 212(84)/213(24)/214(52) 種子 ->
+// cmd50 內層（66 opcode 100~177【實測編號】）100聊天/101移動/
+// 102攻擊/104NPC 骨架。依據 ../末日聖戰封包表.md。
+#include <mori.h>
+mapping sessions;
+mapping seed;
+mapping mori;
+mapping monsters;
+mapping ground;
+int next_char_num;
+int next_ground;
+void create() {
+    sessions = ([]); next_char_num = 100;
+    string data = read_file("/data/seed.json");
+    seed = data ? from_json(data) : ([]);
+    string sd = read_file("/data/mori_data.json");
+    mori = sd ? from_json(sd) : ([]);
+    monsters = ([]); ground = ([]); next_ground = 4000;
+    foreach (mapping m in seed["monsters"]) {
+        mapping mm = copy(m); mm["curhp"] = m["hp"]; monsters[m["id"]] = mm;
+    }
+}
+void on_connect(int conn, mapping info) {
+    sessions[conn] = ([]);
+    // S->C cmd5 magic【實測字串/handler；主動送為推斷】
+    mmorpg_conn_send(conn, 5,
+        load_object("/adm/protocols")->game_magic());
+    write("[mori-game] connect " + info["remote"] + "\n");
+}
+void on_disconnect(int conn, string reason) {
+    mapping sess = sessions[conn];
+    if (sess && sess["state"] == 21)
+        broadcast51(record_remove(({ sess["char_num"] })), conn);
+    map_delete(sessions, conn);
+    write("[mori-game] disconnect " + conn + " " + reason + "\n");
+}
+void on_error(int conn, string message) {
+    write("[mori-game] error " + conn + " " + message + "\n");
+}
+void fail_close(int conn, int cmd) {
+    mmorpg_conn_send(conn, cmd, ([]));
+    mmorpg_conn_flush(conn);
+    mmorpg_conn_close(conn, "game_rejected");
+}
+void on_idle(int conn, mapping packet) { mmorpg_conn_send(conn, 1, ([])); }
+void on_idle_return(int conn, mapping packet) { }
+void on_error_close(int conn, mapping packet) {
+    mmorpg_conn_close(conn, "client_error_close");
+}
+void on_hello(int conn, mapping packet) {
+    mapping f = packet["fields"];
+    if (f["hello"] != load_object("/adm/protocols")->hello_text()) { fail_close(conn, 23); return; }
+    sessions[conn]["hello"] = 1;
+    mmorpg_conn_send(conn, 6, ([ "hello":
+        load_object("/adm/protocols")->hello_reply() ]));
+}
+void on_check(int conn, mapping packet) {
+    mapping f = packet["fields"];
+    mapping acct = load_object(ACCOUNT_D)->check_login(f["id"], f["pw"]);
+    if (!acct || acct["status"] != 0) { fail_close(conn, 15); return; }
+    sessions[conn]["account_id"] = acct["id"];
+    write("[mori-game] " + f["id"] + " ok\n");
+}
+int require_account(int conn) {
+    if (!sessions[conn] || !sessions[conn]["account_id"]) {
+        fail_close(conn, 15); return 0;
+    }
+    return sessions[conn]["account_id"];
+}
+void send_char_list(int conn) {
+    int aid = require_account(conn);
+    if (!aid) return;
+    mmorpg_conn_send(conn, 30, ([
+        "chars": load_object(ACCOUNT_D)->query_chars(aid) ]));
+}
+void on_request_chars(int conn, mapping packet) { send_char_list(conn); }
+// 選角 cmd31 payload 5：slot byte【實測，AO 編號與神劍相反】。
+// 成功直接送 cmd51/210（cmd21 為 payload 4 狀態訊息【實測長度】，
+// 非選角結果 byte）；失敗送 cmd38 結果訊息【語意推斷】。
+void on_select(int conn, mapping packet) {
+    int aid = require_account(conn);
+    if (!aid) return;
+    int slot = packet["fields"]["slot"];
+    mapping ch = load_object(ACCOUNT_D)->query_char(aid, slot);
+    if (!ch) { mmorpg_conn_send(conn, 38, ([])); return; }
+    mapping sess = sessions[conn];
+    sess["char"] = ch; sess["slot"] = slot; sess["state"] = 20;
+    sess["char_num"] = next_char_num++;
+    sess["map"] = ch["map"] ? ch["map"] : 1;
+    sess["x"] = ch["x"] ? ch["x"] : 100;
+    sess["y"] = ch["y"] ? ch["y"] : 100;
+    sess["hp"] = 100; sess["maxhp"] = 100;
+    load_object(ACCOUNT_D)->load_state(aid, slot);
+    write("[mori-game] selected " + ch["name"] + " slot " + slot
+        + " charNum=" + sess["char_num"] + "\n");
+    send51(conn, record_addmain(conn));
+}
+// 創角 cmd32 payload 41：slot byte + 36B 角色筆【實測】。
+// 筆內 name12@0【實測偏移】，其餘欄位語意推斷、骨架只取名字與
+// 指定 slot；回 cmd30 刷新列表。
+void on_create(int conn, mapping packet) {
+    int aid = require_account(conn);
+    if (!aid) return;
+    int slot = packet["fields"]["slot"];
+    buffer rest = packet["payload"]; // slot(1) + 36B 筆
+    string name = "";
+    for (int i = 1; i < sizeof(rest) && i < 13; i++) {
+        if (rest[i] == 0) break;
+        name += sprintf("%c", rest[i]);
+    }
+    int made = load_object(ACCOUNT_D)->create_char(aid, name, slot);
+    write("[mori-game] create " + name + " slot " + slot
+        + " -> " + made + "\n");
+    send_char_list(conn);
+}
+void on_delete(int conn, mapping packet) {
+    int aid = require_account(conn);
+    if (!aid) return;
+    int slot = packet["fields"]["slot"];
+    int ok = load_object(ACCOUNT_D)->delete_char(aid, slot);
+    write("[mori-game] delete slot " + slot + " -> " + ok + "\n");
+    // cmd39 結果訊息 payload 4【實測長度；語意推斷】，隨後刷新列表
+    mmorpg_conn_send(conn, 39, ([]));
+    send_char_list(conn);
+}
+// ---- cmd51 record 組包 ----
+buffer hex_buffer(string hex) {
+    buffer b = allocate_buffer(strlen(hex) / 2);
+    for (int i = 0; i < sizeof(b); i++) {
+        int hi, lo;
+        sscanf(hex[i*2..i*2], "%x", hi);
+        sscanf(hex[i*2+1..i*2+1], "%x", lo);
+        b[i] = hi * 16 + lo;
+    }
+    return b;
+}
+buffer fixed_name(string name, string hex, int n) {
+    buffer b = hex && hex != "" ? hex_buffer(hex)
+                               : string_to_buffer(name ? name : "");
+    if (sizeof(b) > n) b = b[0..n-1];
+    return b + allocate_buffer(n - sizeof(b));
+}
+void send51(int conn, buffer records) {
+    mmorpg_conn_send(conn, 51, records);
+}
+void broadcast51(buffer records, int except_conn) {
+    foreach (mixed c in keys(sessions))
+        if (c != except_conn && sessions[c]["state"] == 21)
+            send51(c, records);
+}
+// op210 payload 888【實測推進量】：id u16@0、u16@2、name12@8、
+// x u16@96、y u16@98【實測偏移】；其餘（含 +120 後擴充區）
+// 骨架補零，欄位語意未逐項還原。
+buffer record_addmain(int conn) {
+    mapping sess = sessions[conn];
+    mapping ch = sess["char"];
+    buffer p = mmorpg_pack("<HH", sess["char_num"], ch["job"]);
+    p += allocate_buffer(4);
+    p += fixed_name(ch["name"], "", 12);
+    p += allocate_buffer(888 - sizeof(p));
+    buffer xy = mmorpg_pack("<HH", sess["x"], sess["y"]);
+    for (int i = 0; i < 4; i++) p[96 + i] = xy[i];
+    return mmorpg_pack("<I", 210) + p;
+}
+// op211 payload 784【實測推進量】：擴充區骨架補零
+buffer record_addmainsimple(int conn) {
+    mapping sess = sessions[conn];
+    buffer p = mmorpg_pack("<H", sess["char_num"]);
+    p += allocate_buffer(784 - sizeof(p));
+    return mmorpg_pack("<I", 211) + p;
+}
+// op212 payload 84 / 213 payload 24 / 214 payload 52【實測推進量；
+// 筆內欄位佈局為骨架推斷】
+buffer record_addplayer(int other) {
+    mapping sess = sessions[other];
+    buffer p = mmorpg_pack("<H", sess["char_num"]);
+    p += allocate_buffer(84 - sizeof(p));
+    return mmorpg_pack("<I", 212) + p;
+}
+buffer record_addnpc(mapping npc) {
+    buffer p = mmorpg_pack("<I", npc["id"]);
+    p += fixed_name(npc["name"], npc["name_big5_hex"], 12);
+    p += mmorpg_pack("<HHH", npc["x"], npc["y"], npc["def_id"]);
+    p += allocate_buffer(24 - sizeof(p));
+    return mmorpg_pack("<I", 213) + p;
+}
+buffer record_addmonster(mapping mon) {
+    buffer p = mmorpg_pack("<I", mon["id"]);
+    p += fixed_name(mon["name"], mon["name_big5_hex"], 12);
+    p += mmorpg_pack("<HHH", mon["x"], mon["y"], mon["def_id"]);
+    p += allocate_buffer(52 - sizeof(p));
+    return mmorpg_pack("<I", 214) + p;
+}
+buffer record_remove(mixed *ids) {
+    buffer p = mmorpg_pack("<I", sizeof(ids));
+    for (int i = 0; i < sizeof(ids); i++)
+        p += mmorpg_pack("<H", ids[i]);
+    return mmorpg_pack("<I", 215) + p;
+}
+// op220 payload 20+len【實測】：name12@4、len u16@18、文字@20
+buffer record_chat(string name, int id, buffer text) {
+    if (sizeof(text) > 256) text = text[0..255];
+    buffer p = mmorpg_pack("<I", 0);
+    p += fixed_name(name, "", 12);
+    p += mmorpg_pack("<HH", id, sizeof(text));
+    p += text;
+    return mmorpg_pack("<I", 220) + p;
+}
+buffer record_move(int id, int x, int y) {
+    return mmorpg_pack("<IIHHHH", 221, 1, id, 500, x, y);
+}
+void on_request_simple(int conn, mapping packet) {
+    if (!sessions[conn] || sessions[conn]["state"] != 20) return;
+    send51(conn, record_addmainsimple(conn));
+}
+void on_page_request(int conn, mapping packet) {
+    if (!sessions[conn] || sessions[conn]["state"] != 20) return;
+    int page = packet["fields"]["page"];
+    write("[mori-game] cmd42 page " + page + "\n");
+    if (page == 2) send51(conn, record_summary(conn, 246));
+    else if (page == 3) send51(conn, mmorpg_pack("<II", 265, 0));
+    else if (page == 4) send51(conn, record_summary(conn, 266));
+}
+void on_load_complete(int conn, mapping packet) {
+    mapping sess = sessions[conn];
+    if (!sess || sess["state"] != 20) return;
+    sess["state"] = 21;
+    buffer recs = allocate_buffer(0);
+    foreach (mapping npc in seed["npcs"]) recs += record_addnpc(npc);
+    foreach (mixed mid in keys(monsters)) if (monsters[mid]["curhp"] > 0) recs += record_addmonster(monsters[mid]);
+    foreach (mixed c in keys(sessions))
+        if (c != conn && sessions[c]["state"] == 21)
+            recs += record_addplayer(c);
+    write("[mori-game] " + sess["char"]["name"] + " enter world map="
+        + sess["map"] + " AOI npc=" + sizeof(seed["npcs"])
+        + " monster=" + sizeof(seed["monsters"]) + "\n");
+    send51(conn, recs);
+    broadcast51(record_addplayer(conn), conn);
+}
+int rd_u16(buffer b, int off) { return b[off] + b[off+1] * 256; }
+int rd_u32(buffer b, int off) {
+    return b[off] + b[off+1]*256 + b[off+2]*65536 + b[off+3]*16777216;
+}
+// C2S 內層固定長（record 含 opcode 4B；封包表外層總長-4）【實測】。
+// 100聊天變長、106買/107賣變長不在此表。
+int inner_fixed_len(int op) {
+    mapping lens = ([
+        101:12, 102:8, 103:8, 104:8, 105:12, 108:8, 109:12,
+        110:16, 111:16, 112:8, 113:8, 114:10, 115:4, 116:4, 117:4,
+        120:8, 121:8, 122:8, 123:8, 124:8, 125:8, 126:8, 127:8,
+        128:8, 129:8, 130:8, 132:8, 134:8, 135:8, 136:8, 137:8,
+        140:36, 141:4, 142:4, 143:8, 145:4, 146:72, 147:4, 148:10,
+        149:4, 150:4, 151:4, 152:4, 153:4, 155:4, 156:8, 157:56,
+        158:40, 159:8, 160:4, 161:16, 163:4, 165:4, 166:8, 168:68,
+        169:1156, 170:8, 171:8, 172:8, 173:8, 174:8, 175:8, 177:8,
+    ]);
+    return lens[op] ? lens[op] : 0;
+}
+void on_game_message(int conn, mapping packet) {
+    mapping sess = sessions[conn];
+    if (!sess || sess["state"] != 21) return;
+    buffer buf = packet["payload"];
+    int off = 0;
+    while (off + 4 <= sizeof(buf)) {
+        int op = rd_u32(buf, off);
+        int total = 0;
+        if (op == 100) {
+            if (off + 8 > sizeof(buf)) break;
+            int len = rd_u16(buf, off + 6);
+            if (len > 256 || off + 8 + len > sizeof(buf)) break;
+            total = 8 + len;
+            buffer textbuf = len ? buf[off+8..off+8+len-1] : allocate_buffer(0);
+            if (!handle_command(conn, buf_text(textbuf)))
+                broadcast51(record_chat(sess["char"]["name"],
+                    sess["char_num"], textbuf), 0);
+        } else if (op == 101) {
+            if (off + 12 > sizeof(buf)) break;
+            total = 12;
+            sess["x"] = rd_u16(buf, off + 6);
+            sess["y"] = rd_u16(buf, off + 8);
+            load_object(ACCOUNT_D)->update_char_pos(
+                sess["account_id"], sess["slot"], sess["map"],
+                sess["x"], sess["y"]);
+            broadcast51(record_move(sess["char_num"],
+                sess["x"], sess["y"]), 0);
+        } else if (op == 102 || op == 104) {
+            if (off + 8 > sizeof(buf)) break;
+            total = 8;
+            int target = rd_u16(buf, off + 6);
+            write("[mori-game] op" + op + " target=" + target + "\n");
+            if (op == 102) do_attack(conn, target);
+            else do_npc_click(conn, target);
+        }
+        else if (op == 103 || op == 105 || op == 106 || op == 107
+                 || op == 108 || op == 112) {
+            // 內層 record 長（外層 payload 總長-4）【實測】：
+            // 103撿物8/105NPC選項12/108用物品8/112技能8；
+            // 106買/107賣變長未量，骨架容錯吃掉剩餘。
+            int need = op == 105 ? 12
+                : (op == 106 || op == 107) ? sizeof(buf) - off : 8;
+            if (off + need > sizeof(buf)) need = sizeof(buf) - off;
+            if (need < 8) break;
+            total = need;
+            int arg = rd_u16(buf, off + 6);
+            if (op == 103) do_pickup(conn, arg);
+            else if (op == 108) do_use(conn, arg);
+            else if (op == 112) do_equip_skill(conn, arg);
+            else if (op == 106) do_buy(conn, arg);
+            else if (op == 107) do_sell(conn, arg);
+            else sys_msg(conn, "NPC選項" + arg + "（/help 看指令形狀）");
+        }
+        if (!total) {
+            // 已知固定長 opcode（66 個 100~177【實測編號/長度】）
+            // 未實作語意者依長度跳過，不中斷批次；缺號/未知才中止。
+            total = inner_fixed_len(op);
+            if (!total || off + total > sizeof(buf)) {
+                write("[mori-game] unknown inner op " + op + ", abort\n");
+                break;
+            }
+            write("[mori-game] inner op " + op + " len " + total
+                + " (unhandled, skipped)\n");
+        }
+        off += total;
+    }
+}
+// ---- 內容骨架：技能格/兩勢力（聯軍/帝國）/戰鬥背包/裝備商店 ----
+// 玩法差異（盤點）：三大種族六職業、聯軍與帝國、怪物傭兵攻城、
+// 即時格鬥戰場——本骨架先接陣營與商店，傭兵/攻城/戰場待後批。
+void sys_msg(int conn, string text) {
+    send51(conn, record_chat("系統", 0, string_to_buffer(text)));
+}
+string buf_text(buffer b) {
+    string t = "";
+    for (int i = 0; i < sizeof(b); i++) t += sprintf("%c", b[i]);
+    return t;
+}
+mapping skill_def(int sid) {
+    foreach (mapping sk in mori["skills"]) if (sk["id"] == sid) return sk;
+    return 0;
+}
+string item_name(int iid) {
+    string n = mori["items"]["" + iid];
+    return n ? n : ("物品" + iid);
+}
+buffer record_summary(int conn, int op) {
+    mapping sess = sessions[conn];
+    mixed *rows = op == 246
+        ? load_object(ACCOUNT_D)->query_skills(sess["account_id"], sess["slot"])
+        : load_object(ACCOUNT_D)->query_inventory(sess["account_id"], sess["slot"]);
+    buffer p = mmorpg_pack("<II", op, sizeof(rows));
+    foreach (mapping r in rows)
+        p += mmorpg_pack("<HHHHHH", r["id"],
+            op == 246 ? r["level"] : r["qty"],
+            op == 246 ? r["equipped"] : 0, 0, 0, 0);
+    return p;
+}
+void push_summaries(int conn) {
+    send51(conn, record_summary(conn, 246));
+    send51(conn, record_summary(conn, 266));
+}
+void do_mentor(int conn) {
+    sys_msg(conn, "基礎技能導師：先學武器技巧（/learn 1），"
+        "再裝進技能格（/equipskill 1）。技能名來自 Skill.ctn 萃取，"
+        "格數佔位推斷。");
+}
+int used_slots(int conn) {
+    mapping sess = sessions[conn]; int used = 0;
+    foreach (mapping r in load_object(ACCOUNT_D)->query_skills(sess["account_id"], sess["slot"]))
+        if (r["equipped"]) { mapping d = skill_def(r["id"]); if (d) used += d["slots"]; }
+    return used;
+}
+void do_learn(int conn, int sid) {
+    mapping sess = sessions[conn]; mapping d = skill_def(sid);
+    if (!d) { sys_msg(conn, "無此技能。"); return; }
+    foreach (mapping r in load_object(ACCOUNT_D)->query_skills(sess["account_id"], sess["slot"]))
+        if (r["id"] == sid) { sys_msg(conn, "已學會" + d["name"] + "。"); return; }
+    load_object(ACCOUNT_D)->save_skill(sess["account_id"], sess["slot"], sid, 1, 0);
+    sys_msg(conn, "學會技能：" + d["name"] + "（佔" + d["slots"] + "格）");
+    push_summaries(conn);
+}
+void do_equip_skill(int conn, int sid) {
+    mapping sess = sessions[conn]; mapping d = skill_def(sid);
+    if (!d) { sys_msg(conn, "無此技能。"); return; }
+    mapping found = 0;
+    foreach (mapping r in load_object(ACCOUNT_D)->query_skills(sess["account_id"], sess["slot"]))
+        if (r["id"] == sid) found = r;
+    if (!found) { sys_msg(conn, "尚未學會" + d["name"] + "，先 /learn " + sid); return; }
+    if (found["equipped"]) {
+        load_object(ACCOUNT_D)->save_skill(sess["account_id"], sess["slot"], sid, found["level"], 0);
+        sys_msg(conn, "卸下技能：" + d["name"] + "，技能格 " + used_slots(conn) + "/25");
+    } else {
+        if (used_slots(conn) + d["slots"] > 25) {
+            sys_msg(conn, "技能格不足：" + used_slots(conn) + "/25，裝" + d["name"] + "需" + d["slots"] + "格。"); return;
+        }
+        // 被動上限依職業【佔位推斷】：cap_common/cap_battle 未萃取
+        int cap = sess["char"]["job"] ? d["cap_battle"] : d["cap_common"];
+        if (d["passive"] && found["level"] > cap) {
+            sys_msg(conn, "被動上限" + cap + "，無法裝備。"); return;
+        }
+        load_object(ACCOUNT_D)->save_skill(sess["account_id"], sess["slot"], sid, found["level"], 1);
+        sys_msg(conn, "裝備技能：" + d["name"] + "，技能格 " + used_slots(conn) + "/25");
+    }
+    push_summaries(conn);
+}
+// 兩大勢力（盤點/NPC 對話萃取）：聯軍與帝國；0=未加入
+string faction_name(int f) { return ({ "未加入","聯軍","帝國" })[f]; }
+string rank_name(int merit) {
+    // 官階名取 NPC 對話萃取（副將軍/將軍）；門檻【推斷】
+    if (merit >= 500) return "將軍";
+    if (merit >= 200) return "副將軍";
+    if (merit >= 50) return "隊長";
+    if (merit >= 10) return "士兵";
+    return "小兵";
+}
+void do_faction(int conn, int f) {
+    mapping sess = sessions[conn];
+    mapping st = load_object(ACCOUNT_D)->load_state(sess["account_id"], sess["slot"]);
+    if (f < 0 || f > 2) { sys_msg(conn, "陣營：" + faction_name(st["faction"])
+        + " 官階：" + rank_name(st["merit"]) + " 勳章功績：" + st["merit"]); return; }
+    st["faction"] = f;
+    load_object(ACCOUNT_D)->save_state(sess["account_id"], sess["slot"], st);
+    sys_msg(conn, "已加入陣營：" + faction_name(f) + "，官階" + rank_name(st["merit"])
+        + "（戰場標記：" + (f ? "敵對勢力可攻擊【推斷】" : "未加入保護") + "）");
+}
+void do_shop(int conn) {
+    // 對話原文萃取 NPCClientData.cat：裝備商店分級選購
+    string t = "商會會長：請問你要選購哪個等級的裝備?"
+        "（0-20級/21-50級/51-80級；骨架先開 0-20級種子）";
+    int i = 0;
+    foreach (mapping s in mori["shop"])
+        t += " [" + (i++) + "]" + s["name"] + " " + s["price"] + "金幣";
+    t += "（/buy 編號 購買，/sell 物品id 賣出半價；"
+        "50金幣可裝成1金條）";
+    sys_msg(conn, t);
+}
+void do_buy(int conn, int idx) {
+    mapping sess = sessions[conn];
+    if (idx < 0 || idx >= sizeof(mori["shop"])) { sys_msg(conn, "商店無此編號。"); return; }
+    mapping s = mori["shop"][idx];
+    mapping st = load_object(ACCOUNT_D)->load_state(sess["account_id"], sess["slot"]);
+    if (st["money"] < s["price"]) { sys_msg(conn, "金幣不足。"); return; }
+    st["money"] -= s["price"];
+    load_object(ACCOUNT_D)->save_state(sess["account_id"], sess["slot"], st);
+    load_object(ACCOUNT_D)->add_item(sess["account_id"], sess["slot"], s["item_id"], 1);
+    sys_msg(conn, "買下" + s["name"] + "，金幣剩" + st["money"] + "。");
+    push_summaries(conn);
+}
+void do_sell(int conn, int iid) {
+    mapping sess = sessions[conn];
+    if (load_object(ACCOUNT_D)->query_item_qty(sess["account_id"], sess["slot"], iid) < 1) {
+        sys_msg(conn, "背包沒有" + item_name(iid) + "。"); return; }
+    int price = 10;
+    foreach (mapping s in mori["shop"]) if (s["item_id"] == iid) price = s["price"] / 2;
+    mapping st = load_object(ACCOUNT_D)->load_state(sess["account_id"], sess["slot"]);
+    st["money"] += price;
+    load_object(ACCOUNT_D)->save_state(sess["account_id"], sess["slot"], st);
+    load_object(ACCOUNT_D)->add_item(sess["account_id"], sess["slot"], iid, -1);
+    sys_msg(conn, "賣出" + item_name(iid) + "得" + price + "金幣，金幣" + st["money"] + "。");
+    push_summaries(conn);
+}
+void do_use(int conn, int iid) {
+    mapping sess = sessions[conn];
+    if (load_object(ACCOUNT_D)->query_item_qty(sess["account_id"], sess["slot"], iid) < 1) {
+        sys_msg(conn, "背包沒有" + item_name(iid) + "。"); return; }
+    load_object(ACCOUNT_D)->add_item(sess["account_id"], sess["slot"], iid, -1);
+    sess["hp"] = sess["hp"] + 30 > sess["maxhp"] ? sess["maxhp"] : sess["hp"] + 30;
+    sys_msg(conn, "食用" + item_name(iid) + "，HP回復至" + sess["hp"] + "【推斷回復量】。");
+    push_summaries(conn);
+}
+void do_pickup(int conn, int gid) {
+    mapping sess = sessions[conn];
+    mapping g = ground[gid];
+    if (!g) { sys_msg(conn, "地面沒有此物品。"); return; }
+    load_object(ACCOUNT_D)->add_item(sess["account_id"], sess["slot"], g["item_id"], 1);
+    map_delete(ground, gid);
+    broadcast51(record_remove(({ gid })), 0);
+    sys_msg(conn, "拾取" + item_name(g["item_id"]) + "。");
+    push_summaries(conn);
+}
+void do_attack(int conn, int target) {
+    mapping sess = sessions[conn];
+    mapping mon = monsters[target];
+    if (!mon || mon["curhp"] <= 0) {
+        broadcast51(mmorpg_pack("<IHHHHHH", 232, 10, 0, target, sess["char_num"], 0, 0), 0);
+        return;
+    }
+    // 傷害【推斷公式】：基礎10 + 武器技巧等級*2
+    int bonus = 0;
+    foreach (mapping r in load_object(ACCOUNT_D)->query_skills(sess["account_id"], sess["slot"]))
+        if (r["id"] == 1 && r["equipped"]) bonus += r["level"] * 2;
+    mapping st = load_object(ACCOUNT_D)->load_state(sess["account_id"], sess["slot"]);
+    int dmg = 10 + bonus + random(5);
+    mon["curhp"] -= dmg;
+    broadcast51(mmorpg_pack("<IHHHHHH", 232, dmg, 0, target, sess["char_num"], 0, 0), 0);
+    if (mon["curhp"] <= 0) {
+        broadcast51(record_remove(({ target })), 0);
+        st["exp"] += mon["exp"]; st["money"] += 5;
+        if (st["faction"]) st["merit"] += 1;
+        load_object(ACCOUNT_D)->save_state(sess["account_id"], sess["slot"], st);
+        int gid = next_ground++;
+        ground[gid] = ([ "item_id": mon["drop_item"], "x": mon["x"], "y": mon["y"] ]);
+        // op280 地面物品【形狀推斷】gid,item_id,x,y
+        broadcast51(mmorpg_pack("<IIHHH", 280, gid, mon["drop_item"], mon["x"], mon["y"]), 0);
+        sys_msg(conn, "擊敗" + mon["name"] + "，經驗+" + mon["exp"]
+            + "（總" + st["exp"] + "），掉落" + item_name(mon["drop_item"])
+            + " gid=" + gid + "（/pickup " + gid + "）");
+        call_out("respawn_monster", 10.0, target);
+    } else {
+        sys_msg(conn, mon["name"] + " HP剩" + mon["curhp"] + "/" + mon["hp"]);
+    }
+}
+void respawn_monster(int target) {
+    mapping mon = monsters[target];
+    if (!mon) return;
+    mon["curhp"] = mon["hp"];
+    broadcast51(record_addmonster(mon), 0);
+}
+void do_status(int conn) {
+    mapping sess = sessions[conn];
+    mapping st = load_object(ACCOUNT_D)->load_state(sess["account_id"], sess["slot"]);
+    sys_msg(conn, sess["char"]["name"] + " 金幣" + st["money"] + " 經驗" + st["exp"]
+        + " 勢力" + faction_name(st["faction"]) + " 官階" + rank_name(st["merit"])
+        + " 功績" + st["merit"] + " 技能格" + used_slots(conn) + "/25【推斷】");
+}
+int handle_command(int conn, string text) {
+    if (strlen(text) < 1 || text[0] != '/') return 0;
+    string cmd; int arg;
+    if (sscanf(text, "/%s %d", cmd, arg) < 1) sscanf(text, "/%s", cmd);
+    if (cmd == "mentor") do_mentor(conn);
+    else if (cmd == "learn") do_learn(conn, arg);
+    else if (cmd == "equipskill") do_equip_skill(conn, arg);
+    else if (cmd == "faction") {
+        if (strsrch(text, "alliance") >= 0) do_faction(conn, 1);
+        else if (strsrch(text, "empire") >= 0) do_faction(conn, 2);
+        else if (strsrch(text, "neutral") >= 0) do_faction(conn, 0);
+        else do_faction(conn, -1);
+    }
+    else if (cmd == "shop") do_shop(conn);
+    else if (cmd == "buy") do_buy(conn, arg);
+    else if (cmd == "sell") do_sell(conn, arg);
+    else if (cmd == "use") do_use(conn, arg);
+    else if (cmd == "pickup") do_pickup(conn, arg);
+    else if (cmd == "status") do_status(conn);
+    else if (cmd == "help") sys_msg(conn, "指令：/mentor技能導師 /learn id /equipskill id /faction alliance|empire|neutral /shop /buy n /sell id /use id /pickup gid /status");
+    else return 0;
+    return 1;
+}
+void do_npc_click(int conn, int target) {
+    foreach (mapping npc in seed["npcs"]) if (npc["id"] == target) {
+        if (npc["def_id"] == 3) do_mentor(conn);
+        else if (npc["def_id"] == 2) do_shop(conn);
+        else if (npc["def_id"] == 4) sys_msg(conn, "陣營總管：聯軍與帝國兩大勢力，擇一而從（/faction alliance 或 /faction empire）。");
+        else sys_msg(conn, npc["name"] + "：歡迎來到末日聖戰，先找基礎技能導師學技能、商會會長看裝備吧（/help）。");
+        return;
+    }
+    sys_msg(conn, "NPC：...");
+}

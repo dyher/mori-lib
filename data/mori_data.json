@@ -1,0 +1,542 @@
+{
+ "skills": [
+  {
+   "id": 1,
+   "name": "武器技巧",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 2,
+   "name": "搏擊技巧",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 3,
+   "name": "投擲技巧",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 4,
+   "name": "冥想學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 5,
+   "name": "體力回復",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 6,
+   "name": "閃避術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 7,
+   "name": "神行術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 8,
+   "name": "盜賊學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 9,
+   "name": "神聖學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 10,
+   "name": "魔法學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 11,
+   "name": "暗黑學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 12,
+   "name": "麻痺學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 13,
+   "name": "人體學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 14,
+   "name": "交易買賣",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 15,
+   "name": "聖光信仰",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 16,
+   "name": "星座學",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 17,
+   "name": "魔法天命",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 18,
+   "name": "鷹眼",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 19,
+   "name": "魔法彈",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 20,
+   "name": "自刺",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 21,
+   "name": "電結界",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 22,
+   "name": "寒冰衝擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 23,
+   "name": "刃敲擊暈",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 24,
+   "name": "武神連刺術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 25,
+   "name": "衝擊波",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 26,
+   "name": "風刃速攻",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 27,
+   "name": "狂暴攻擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 28,
+   "name": "真空波",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 29,
+   "name": "擲沙術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 30,
+   "name": "飛燕衝擊術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 31,
+   "name": "大火球術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 32,
+   "name": "切擋擊落",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 33,
+   "name": "無敵回旋斬",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 34,
+   "name": "專注",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 35,
+   "name": "狂怒戰神",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 36,
+   "name": "奪白刃術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 37,
+   "name": "瞬間擊落",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 38,
+   "name": "二連擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 39,
+   "name": "電擊術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 40,
+   "name": "擊飛",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 41,
+   "name": "破甲拳",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 42,
+   "name": "攻擊祝福",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 43,
+   "name": "拳法加速",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 44,
+   "name": "流星雨",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 45,
+   "name": "魔法力場",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 46,
+   "name": "北斗百烈拳",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 47,
+   "name": "神龍威震",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 48,
+   "name": "火焰附魔",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 49,
+   "name": "冰凍附魔",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 50,
+   "name": "無敵幻影術",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 51,
+   "name": "閃靈衝殺",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 52,
+   "name": "軍團防禦強化",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 53,
+   "name": "戰神鬥氣盾",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 54,
+   "name": "丟擲",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 55,
+   "name": "弓射擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 56,
+   "name": "塗毒射擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 57,
+   "name": "貫穿射擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 58,
+   "name": "快速射擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 59,
+   "name": "威力射擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  },
+  {
+   "id": 60,
+   "name": "麻痺攻擊",
+   "slots": 1,
+   "passive": 1,
+   "cap_common": 5,
+   "cap_battle": 10
+  }
+ ],
+ "items": {
+  "1": "醃肉麵包",
+  "2": "保存燻肉",
+  "3": "肉點心",
+  "4": "熱狗",
+  "5": "糖漬水果",
+  "6": "水煮蛋",
+  "7": "烤雞",
+  "8": "烤肉",
+  "9": "串烤狐狸肉",
+  "10": "串烤山豬肉",
+  "71": "初心短劍",
+  "72": "祝福拳套",
+  "1614": "長劍",
+  "1619": "塔式長劍",
+  "1701": "祝福拳套",
+  "1702": "布拳套",
+  "1703": "厚布拳套",
+  "1704": "魔布拳套",
+  "1801": "新手短弓",
+  "1802": "魔獵弓",
+  "1803": "神力弓",
+  "2401": "髮色染料",
+  "9968": "衣服染料"
+ },
+ "shop": [
+  {
+   "item_id": 71,
+   "name": "初心短劍",
+   "price": 100
+  },
+  {
+   "item_id": 72,
+   "name": "祝福拳套",
+   "price": 150
+  },
+  {
+   "item_id": 1801,
+   "name": "新手短弓",
+   "price": 120
+  },
+  {
+   "item_id": 1614,
+   "name": "長劍",
+   "price": 300
+  },
+  {
+   "item_id": 1,
+   "name": "醃肉麵包",
+   "price": 10
+  },
+  {
+   "item_id": 7,
+   "name": "烤雞",
+   "price": 25
+  }
+ ],
+ "note": "技能名 Skill.ctn 萃取（256 筆取前 60 樣本）；slots=1/cap 為【佔位推斷】（Skill.dat 256x216B 未解析）；物品名 Item.ctn 萃取（有名 4624 取樣本）；商店為 NPCClientData.cat 裝備分級對話（0-20/21-50/51-80級）之 0-20 級種子，價格【推斷】，貨幣金幣（對話萃取：50 金幣裝 1 金條）。"
+}

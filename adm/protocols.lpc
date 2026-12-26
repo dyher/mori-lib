@@ -1,0 +1,113 @@
+// 末日聖戰協定定義——2026-12-26 Client.exe 靜態反組譯實測整合
+// （依據 ../末日聖戰封包表.md；未執行原版 exe、真 client 未實測）。
+// Login :11043（IPData.ini 實測）、Game :2012【弱推斷：Login 比
+// 神劍 11042 +1，Game 或比神劍推斷值 2011 +1，可信度低】。
+// 框架：header u16le ~payload_len + u8 ~rand + u8 marker
+// （Login 0xff／Game 0x00），enc[i]=(~plain[i]+KEY[i%len]+rand)&0xff，
+// payload 明文首欄 u32le cmd，接收上限 22040。
+// 金鑰【實測逐 byte 立即值】：Login "FWWOL"(5B)、Game "FWWSYSUS"(8B)。
+// S->C cmd5 magic（server 主動送【推斷主動送；handler 實測】）：
+// Login "This Is FWW Login Server"(24B，payload 28)、
+// Game "This Is FWW Game Server"(23B，payload 27)；
+// C->S cmd5 回 "The Message For FWW Client"(26B)+版本 3B
+// （payload 33，版本來自 Patch.ver，本體 02 01 06）；
+// S->C cmd6 "isliu"(5B，payload 9)；C->S cmd7 id[20]+pw[20]（payload 44）。
+// 角色列表 cmd30 payload 76 = 2 槽 x 36B；選角 cmd31 payload 5
+// （slot byte）、創角 cmd32 payload 41（slot byte + 36B 角色筆）、
+// 刪角 cmd34 payload 5（slot byte）——AO 編號，與神劍相反【實測】。
+string login_key() { return "FWWOL"; }        // 【實測 5B】
+string game_key() { return "FWWSYSUS"; }      // 【實測 8B】
+string hello_text() { return "The Message For FWW Client"; } // 【實測 26B】
+string hello_reply() { return "isliu"; }      // 【實測 5B】
+string login_magic() { return "This Is FWW Login Server"; } // 【實測 24B】
+string game_magic() { return "This Is FWW Game Server"; }   // 【實測 23B】
+mapping legacy_frame(string key, mapping packets) {
+    return ([
+        "endian": "<", "cmd_size": 4, "cmd_in_payload": 1,
+        "header_size": 4, "len_offset": 0, "len_size": 2,
+        "len_bias": 4, "len_invert": 1,
+        "seed_offset": 2, "seed_invert": 1,
+        "max_packet": 22040, "unknown": "error",
+        "packets": packets,
+        "crypto": ({ ({ "addkey", key }) }),
+    ]);
+}
+void define_protocols() {
+    mmorpg_proto_define("mori_login", legacy_frame(login_key(), ([
+        0: ([ "handler": "on_idle", "fields": ({}) ]),
+        1: ([ "handler": "on_idle_return", "fields": ({}) ]),
+        // C->S cmd5 payload 33：hello 26B + 版本 3B【實測】
+        5: ([ "handler": "on_hello", "fields": ({
+            ({ "hello", "s26" }), ({ "major", "B" }),
+            ({ "minor", "B" }), ({ "patch", "B" }) }) ]),
+        // S->C cmd6 payload 9："isliu"【實測】
+        6: ([ "fields": ({ ({ "hello", "s5" }) }) ]),
+        7: ([ "handler": "on_check", "fields": ({
+            ({ "id", "s20" }), ({ "pw", "s20" }) }) ]),
+        // S->C 狀態訊息 payload 4【實測長度；逐項語意推斷】
+        10: ([ "fields": ({}) ]), 11: ([ "fields": ({}) ]),
+        15: ([ "fields": ({}) ]),
+        // S->C cmd16 伺服器列表 payload 5+72n：u8 數 + 每台 72B，
+        // IP@筆+32、port u16@筆+64【實測偏移】；name32/ip32 欄寬
+        // 與尾 pad 6B 為依偏移推斷的切法。
+        16: ([ "fields": ({
+            ({ "count", "B" }),
+            ([ "name": "servers", "type": "array", "count": "count",
+               "fields": ({ ({ "name", "s32" }), ({ "ip", "s32" }),
+                   ({ "port", "H" }), ({ "pad", "x6" }) }) ]) }) ]),
+        17: ([ "fields": ({}) ]), 18: ([ "fields": ({}) ]),
+        19: ([ "fields": ({}) ]), 21: ([ "fields": ({}) ]),
+        22: ([ "fields": ({}) ]), 23: ([ "fields": ({}) ]),
+    ])));
+    mmorpg_proto_define("mori_game", legacy_frame(game_key(), ([
+        0: ([ "handler": "on_idle", "fields": ({}) ]),
+        1: ([ "handler": "on_idle_return", "fields": ({}) ]),
+        2: ([ "handler": "on_error_close", "fields": ({}) ]),
+        5: ([ "handler": "on_hello", "fields": ({
+            ({ "hello", "s26" }), ({ "major", "B" }),
+            ({ "minor", "B" }), ({ "patch", "B" }) }) ]),
+        6: ([ "fields": ({ ({ "hello", "s5" }) }) ]),
+        7: ([ "handler": "on_check", "fields": ({
+            ({ "id", "s20" }), ({ "pw", "s20" }) }) ]),
+        // S->C 狀態訊息 payload 4【實測長度；逐項語意推斷】
+        15: ([ "fields": ({}) ]), 17: ([ "fields": ({}) ]),
+        18: ([ "fields": ({}) ]), 19: ([ "fields": ({}) ]),
+        20: ([ "fields": ({}) ]), 21: ([ "fields": ({}) ]),
+        22: ([ "fields": ({}) ]), 23: ([ "fields": ({}) ]),
+        24: ([ "fields": ({}) ]), 25: ([ "fields": ({}) ]),
+        // 角色列表 cmd30 payload 76 = 2x36B【實測】：name12@0、
+        // 外觀 4B@12..15、byte@16/17（sex/job 類【推斷】，空槽判準
+        // name 空或 byte@16=0【實測】）、byte@18/19/20/21、@22/23、
+        // @24/25、@29；level@20 為骨架推斷填位，其餘補零。
+        30: ([ "fields": ({
+            ([ "name": "chars", "type": "array", "fields": ({
+                ({ "name", "s12" }), ({ "pad1", "x4" }),
+                ({ "sex", "B" }), ({ "job", "B" }),
+                ({ "pad2", "x2" }), ({ "level", "B" }),
+                ({ "pad3", "x15" }) }) ]) }) ]),
+        // 選角 cmd31 payload 5：slot byte【實測，AO 編號】
+        31: ([ "handler": "on_select", "fields": ({
+            ({ "slot", "B" }) }) ]),
+        // 創角 cmd32 payload 41：slot byte + 36B 角色筆【實測】，
+        // 筆內欄位語意推斷，rest 原始保留供 handler 解析
+        32: ([ "handler": "on_create", "fields": ({
+            ({ "slot", "B" }), ({ "rest", "bytes" }) }) ]),
+        33: ([ "handler": "on_request_chars", "fields": ({}) ]),
+        34: ([ "handler": "on_delete", "fields": ({
+            ({ "slot", "B" }) }) ]),
+        // S->C cmd35 payload 5 狀態 byte、cmd36 變長訊息+斷線、
+        // cmd38/39 payload 4 結果訊息【實測長度；語意推斷】
+        35: ([ "fields": ({ ({ "result", "B" }) }) ]),
+        36: ([ "fields": ({ ({ "rest", "bytes" }) }) ]),
+        38: ([ "fields": ({}) ]),
+        39: ([ "fields": ({}) ]),
+        42: ([ "handler": "on_page_request", "fields": ({
+            ({ "page", "B" }), ({ "rest", "bytes" }) }) ]),
+        43: ([ "handler": "on_request_simple", "fields": ({}) ]),
+        44: ([ "handler": "on_load_complete", "fields": ({
+            ({ "rest", "bytes" }) }) ]),
+        50: ([ "handler": "on_game_message", "fields": ({
+            ({ "rest", "bytes" }) }) ]),
+        51: ([ "fields": ({ ({ "rest", "bytes" }) }) ]),
+    ])));
+}

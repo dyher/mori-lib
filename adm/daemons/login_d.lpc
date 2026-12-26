@@ -1,0 +1,56 @@
+// 末日聖戰 Login (:11043，IPData.ini 實測)：server 主動送 cmd5
+// magic "This Is FWW Login Server"(payload 28) -> client 回 cmd5
+// "The Message For FWW Client"+版本3B(payload 33) -> S->C cmd6
+// "isliu"(payload 9) -> cmd7 id20+pw20 -> cmd16 伺服器列表
+// （群組名 ASIA ONE 來自 IPData.ini；Game port 2012【弱推斷】，
+// env MORI_GAME_PORT 可覆寫）。金鑰 FWWOL(5B)/marker 0xff【實測】。
+#include <mori.h>
+mapping sessions;
+void create() { sessions = ([]); }
+void on_connect(int conn, mapping info) {
+    sessions[conn] = ([]);
+    // S->C cmd5 magic【實測字串/handler；主動送為推斷】
+    mmorpg_conn_send(conn, 5,
+        load_object("/adm/protocols")->login_magic());
+    write("[mori-login] connect " + info["remote"] + "\n");
+}
+void on_disconnect(int conn, string reason) {
+    map_delete(sessions, conn);
+    write("[mori-login] disconnect " + conn + " " + reason + "\n");
+}
+void on_error(int conn, string message) {
+    write("[mori-login] error " + conn + " " + message + "\n");
+}
+void fail_close(int conn, int cmd) {
+    mmorpg_conn_send(conn, cmd, ([]));
+    mmorpg_conn_flush(conn);
+    mmorpg_conn_close(conn, "login_rejected");
+}
+void on_idle(int conn, mapping packet) { mmorpg_conn_send(conn, 1, ([])); }
+void on_idle_return(int conn, mapping packet) { }
+void on_hello(int conn, mapping packet) {
+    mapping f = packet["fields"];
+    if (f["hello"] != load_object("/adm/protocols")->hello_text()) {
+        write("[mori-login] bad hello " + f["hello"] + "\n");
+        fail_close(conn, 23); return;
+    }
+    sessions[conn]["hello"] = 1;
+    write("[mori-login] hello version " + f["major"] + "."
+        + f["minor"] + "." + f["patch"] + "\n");
+    mmorpg_conn_send(conn, 6, ([ "hello":
+        load_object("/adm/protocols")->hello_reply() ]));
+}
+void on_check(int conn, mapping packet) {
+    mapping f = packet["fields"];
+    mapping acct = load_object(ACCOUNT_D)->check_login(f["id"], f["pw"]);
+    if (!acct) { fail_close(conn, 15); return; }
+    if (acct["status"] == 4) { fail_close(conn, 17); return; }
+    if (acct["status"] == 0x12) { fail_close(conn, 18); return; }
+    string ip = mmorpg_env("MORI_PUBLIC_IP", "127.0.0.1");
+    int game_port = 2012;
+    sscanf(mmorpg_env("MORI_GAME_PORT", "2012"), "%d", game_port);
+    write("[mori-login] " + f["id"] + " ok\n");
+    // cmd16 每台 72B：IP@+32、port u16@+64【實測偏移】
+    mmorpg_conn_send(conn, 16, ([ "count": 1, "servers": ({
+        ([ "name": "ASIA ONE", "ip": ip, "port": game_port ]) }) ]));
+}

@@ -1,0 +1,5 @@
+// telnet 連線物件佔位：末日聖戰走 binary 協定（Login 11043 實測 /
+// Game 2012【推斷】），
+// config 未開 telnet port，本檔僅滿足 master connect() 形狀。
+
+void logon() { }
