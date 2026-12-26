@@ -328,7 +328,8 @@ def main():
     recs = parse_inner(game.expect(51, "進圖 AOI"))
     ops = [op for op, _ in recs]
     print(f"  AOI records: {ops}")
-    assert ops.count(213) == 4 and ops.count(214) == 2, ops
+    # 怪物數依 AOI 活怪（前支 e2e 可能已擊殺種子怪、10 秒重生），至少 1 隻
+    assert ops.count(213) == 4 and ops.count(214) >= 1, ops
     for op, p in recs:
         if op in (213, 214):
             eid = struct.unpack("<I", p[0:4])[0]

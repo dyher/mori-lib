@@ -1,0 +1,273 @@
+// 末日聖戰內容系統 daemon（本體為末日聖戰；《巴哈姆特戰紀》
+// 是其改版，資料僅作改版對照推導，勿寫反）：載入 data/content.json（另一線
+// tools/build_content.py 產出，schema：{dialogues:[{id,text,cat,
+// tags}],items:[{id,name,price,shop}],skills:[{id,name,slots,
+// passive}],monsters:[{id,def_id,name,map,x,y,hp,exp,atk,
+// drop_item}],maps,summary}），供 game_d 全表查詢/AOI/事件鏈。
+// 純資料+表定義，不碰封包/session（形狀參考 shenjian-lib content_d）。
+//
+// content.json 尚未產出或欄位缺漏時 fallback：技能/物品/商店取
+// data/mori_data.json 樣本、怪物/地圖取 data/seed.json 種子、
+// 對話用下方【推斷樣本】（cat 覆蓋商店/職業/陣營/傭兵/戰場/任務），
+// summary 會標 source=fallback，整合後重跑即切換全量。
+// env MORI_CONTENT_PATH 可覆寫路徑（小樣本自測用，不動 data/）。
+//
+// 【推斷】= 無直接證據、本檔為可玩骨架所定：三大種族/六職業名稱
+// （盤點僅記數量，名稱依技能學派【推斷命名】）、官階門檻/傭兵上限
+// 分級（上限 100 有據【盤點：帶領高達一百隻怪物傭兵攻城】）、
+// 陣營幣/勳章兌換率、傭兵雇傭價、攻城/戰場結算公式。
+#include <mori.h>
+
+mapping content;      // 原始 content.json（或 fallback 組裝）
+mapping dlg_by_id;    // ""+id -> dialogue
+mapping item_by_id;   // int id -> item
+mapping skill_by_id;  // int id -> skill
+mapping shop_items;   // ""+shop -> item 陣列
+string source;        // "content.json" / "fallback"
+
+int to_int(mixed v) {
+    if (intp(v)) return v;
+    int n;
+    if (stringp(v) && sscanf(v, "%d", n)) return n;
+    return 0;
+}
+string to_str(mixed v) {
+    if (stringp(v)) return v;
+    if (intp(v)) return "" + v;
+    return "";
+}
+
+// fallback 對話【推斷樣本】：content.json 到位後整組被取代。
+mixed *sample_dialogues() {
+    return ({
+        ([ "id": 1, "cat": "shop", "tags": ({ "商店" }),
+           "text": "商會會長：請問你要選購哪個等級的裝備?【對話萃取】（/shops 看商店）" ]),
+        ([ "id": 2, "cat": "job", "tags": ({ "職業" }),
+           "text": "轉職導師：三大種族六大職業，擇一而行。【推斷樣本】（/race /job）" ]),
+        ([ "id": 3, "cat": "faction", "tags": ({ "陣營" }),
+           "text": "陣營總管：聯軍與帝國兩大勢力，擇一而從。（/faction alliance|empire）" ]),
+        ([ "id": 4, "cat": "mercenary", "tags": ({ "傭兵" }),
+           "text": "傭兵頭子：怪物傭兵聽你號令，官階越高帶得越多。【推斷樣本】（/mercenary）" ]),
+        ([ "id": 5, "cat": "battlefield", "tags": ({ "戰場" }),
+           "text": "戰場傳令：即時格鬥戰場，敵對勢力無差別 PK。【盤點】（/battlefield enter）" ]),
+        ([ "id": 6, "cat": "quest", "tags": ({ "任務" }),
+           "text": "新手導師：先學武器技巧，再去打女強盜練手。【推斷樣本】" ]),
+    });
+}
+
+mapping build_fallback() {
+    mapping out = ([ "dialogues": sample_dialogues(), "items": ({}),
+                     "skills": ({}), "monsters": ({}), "maps": ({}) ]);
+    string sd = read_file("/data/mori_data.json");
+    mapping mori = sd ? from_json(sd) : ([]);
+    foreach (mapping sk in mori["skills"] ? mori["skills"] : ({}))
+        out["skills"] += ({ sk });
+    // mori_data items 是 id->name 對照、shop 是種子商店清單；
+    // 組成 content schema：有商店價者 shop="裝備商店"【推斷分組】，
+    // 其餘 price=0/shop=""（不可購買，僅查詢）。
+    mapping price_of = ([]);
+    foreach (mapping s in mori["shop"] ? mori["shop"] : ({}))
+        price_of[s["item_id"]] = s["price"];
+    if (mapp(mori["items"]))
+        foreach (string k in keys(mori["items"])) {
+            int iid = to_int(k);
+            out["items"] += ({ ([ "id": iid, "name": mori["items"][k],
+                "price": price_of[iid] ? price_of[iid] : 0,
+                "shop": price_of[iid] ? "裝備商店" : "" ]) });
+        }
+    string dd = read_file("/data/seed.json");
+    mapping seed = dd ? from_json(dd) : ([]);
+    foreach (mapping m in seed["monsters"] ? seed["monsters"] : ({})) {
+        mapping mm = copy(m);
+        if (!mm["map"]) mm["map"] = 1;   // 種子怪出生圖【推斷】
+        out["monsters"] += ({ mm });
+    }
+    out["maps"] = seed["maps"] ? seed["maps"] : ({});
+    out["summary"] = ([ "note": "fallback: mori_data+seed 樣本" ]);
+    return out;
+}
+
+void index_content() {
+    dlg_by_id = ([]); item_by_id = ([]);
+    skill_by_id = ([]); shop_items = ([]);
+    foreach (mapping d in content["dialogues"] ? content["dialogues"] : ({}))
+        dlg_by_id[to_str(d["id"])] = d;
+    foreach (mapping it in content["items"] ? content["items"] : ({})) {
+        item_by_id[to_int(it["id"])] = it;
+        string shop = to_str(it["shop"]);
+        if (shop != "") {
+            if (!shop_items[shop]) shop_items[shop] = ({});
+            shop_items[shop] += ({ it });
+        }
+    }
+    foreach (mapping sk in content["skills"] ? content["skills"] : ({})) {
+        mapping s = copy(sk);
+        if (!s["slots"]) s["slots"] = 1;          // 【佔位推斷】
+        if (!s["cap_common"]) s["cap_common"] = 5;
+        if (!s["cap_battle"]) s["cap_battle"] = 10;
+        skill_by_id[to_int(s["id"])] = s;
+    }
+}
+
+void reload() {
+    string path = mmorpg_env("MORI_CONTENT_PATH", "/data/content.json");
+    string data = read_file(path);
+    mapping parsed = data ? from_json(data) : 0;
+    if (mapp(parsed) && (parsed["dialogues"] || parsed["items"]
+                         || parsed["monsters"])) {
+        content = parsed;
+        source = "content.json";
+    } else {
+        content = build_fallback();
+        source = "fallback";
+    }
+    index_content();
+    write("[mori-content] source=" + source
+        + " dialogues=" + sizeof(content["dialogues"] ? content["dialogues"] : ({}))
+        + " items=" + sizeof(content["items"] ? content["items"] : ({}))
+        + " skills=" + sizeof(content["skills"] ? content["skills"] : ({}))
+        + " monsters=" + sizeof(content["monsters"] ? content["monsters"] : ({}))
+        + " shops=" + sizeof(keys(shop_items)) + "\n");
+}
+void create() { reload(); }
+
+string query_source() { return source; }
+mapping query_summary() {
+    return ([
+        "source": source,
+        "dialogues": sizeof(content["dialogues"] ? content["dialogues"] : ({})),
+        "items": sizeof(content["items"] ? content["items"] : ({})),
+        "skills": sizeof(content["skills"] ? content["skills"] : ({})),
+        "monsters": sizeof(content["monsters"] ? content["monsters"] : ({})),
+        "maps": sizeof(content["maps"] ? content["maps"] : ({})),
+        "shops": sizeof(keys(shop_items)),
+        "raw": content["summary"],
+    ]);
+}
+
+// ---- 對話 ----
+mapping dialogue(string id) { return dlg_by_id[id]; }
+mixed *dialogues() { return content["dialogues"] ? content["dialogues"] : ({}); }
+string *dialogue_cats() {
+    mapping seen = ([]); string *out = ({});
+    foreach (mapping d in dialogues()) {
+        string cat = to_str(d["cat"]);
+        if (cat != "" && !seen[cat]) { seen[cat] = 1; out += ({ cat }); }
+    }
+    return out;
+}
+mixed *dialogues_by_cat(string cat) {
+    mixed *out = ({});
+    foreach (mapping d in dialogues())
+        if (to_str(d["cat"]) == cat) out += ({ d });
+    return out;
+}
+
+// ---- 物品 / 商店 ----
+mapping item(int iid) { return item_by_id[iid]; }
+mixed *items() { return content["items"] ? content["items"] : ({}); }
+string item_name(int iid) {
+    mapping it = item_by_id[iid];
+    return it && it["name"] ? it["name"] : ("物品" + iid);
+}
+string *shops() { return keys(shop_items); }
+mixed *shop_stock(string shop) {
+    return shop_items[shop] ? shop_items[shop] : ({});
+}
+
+// ---- 技能 ----
+mapping skill(int sid) { return skill_by_id[sid]; }
+mixed *skills() { return content["skills"] ? content["skills"] : ({}); }
+
+// ---- 怪物（全量，game_d 依地圖 AOI 篩選）----
+mixed *monsters() { return content["monsters"] ? content["monsters"] : ({}); }
+mixed *monsters_on_map(int map) {
+    mixed *out = ({});
+    foreach (mapping m in monsters())
+        if (to_int(m["map"]) == map) out += ({ m });
+    return out;
+}
+mapping monster_def(int def_id) {
+    foreach (mapping m in monsters())
+        if (to_int(m["def_id"]) == def_id) return m;
+    return 0;
+}
+mixed *maps() { return content["maps"] ? content["maps"] : ({}); }
+
+// ============================================================
+// 三大種族 / 六大職業【盤點僅記數量；名稱依技能學派推斷命名】
+// 種族：人類/獸族/精靈。職業依 Skill.ctn 學派：武器技巧->戰士、
+// 投擲技巧->弓手、盜賊學->盜賊、神聖學->聖職、魔法學->法師、
+// 暗黑學->暗黑術士。race_req 為建議種族（-1 不限），骨架不硬鎖
+// 【推斷】；skill_id 為入門技能（mori_data 樣本 id，content 全表
+// 到位後以同名校準）。
+// ============================================================
+mixed *races() {
+    return ({
+        ([ "id": 1, "name": "人類", "note": "均衡【推斷】" ]),
+        ([ "id": 2, "name": "獸族", "note": "力量/體魄【推斷】" ]),
+        ([ "id": 3, "name": "精靈", "note": "敏捷/魔法【推斷】" ]),
+    });
+}
+mixed *jobs() {
+    return ({
+        ([ "id": 1, "name": "戰士",     "race_req": 1, "skill_id": 1,
+           "note": "武器技巧【推斷】" ]),
+        ([ "id": 2, "name": "弓手",     "race_req": 3, "skill_id": 3,
+           "note": "投擲技巧【推斷】" ]),
+        ([ "id": 3, "name": "盜賊",     "race_req": 1, "skill_id": 8,
+           "note": "盜賊學【推斷】" ]),
+        ([ "id": 4, "name": "聖職",     "race_req": 1, "skill_id": 9,
+           "note": "神聖學【推斷】" ]),
+        ([ "id": 5, "name": "法師",     "race_req": 3, "skill_id": 10,
+           "note": "魔法學【推斷】" ]),
+        ([ "id": 6, "name": "暗黑術士", "race_req": 2, "skill_id": 11,
+           "note": "暗黑學【推斷】" ]),
+    });
+}
+mapping race_def(int id) {
+    foreach (mapping r in races()) if (r["id"] == id) return r;
+    return 0;
+}
+mapping job_def(int id) {
+    foreach (mapping j in jobs()) if (j["id"] == id) return j;
+    return 0;
+}
+string race_name(int id) {
+    mapping r = race_def(id);
+    return r ? r["name"] : "未選種族";
+}
+string job_name(int id) {
+    mapping j = job_def(id);
+    return j ? j["name"] : "未選職業";
+}
+
+// ============================================================
+// 聯軍/帝國官階深化：門檻對齊 game_d rank_name（10/50/200/500）；
+// 傭兵上限分級【推斷】，將軍 100【盤點上限】；陣營幣每小時領取量
+// 【推斷】。勳章兌換功績 1:1【推斷】，陣營幣換金幣 1:10【推斷】。
+// ============================================================
+mixed *rank_table() {
+    return ({
+        ([ "name": "小兵",   "merit": 0,   "merc_cap": 2,   "coin": 1 ]),
+        ([ "name": "士兵",   "merit": 10,  "merc_cap": 5,   "coin": 2 ]),
+        ([ "name": "隊長",   "merit": 50,  "merc_cap": 10,  "coin": 3 ]),
+        ([ "name": "副將軍", "merit": 200, "merc_cap": 25,  "coin": 4 ]),
+        ([ "name": "將軍",   "merit": 500, "merc_cap": 100, "coin": 5 ]),
+    });
+}
+mapping rank_info(int merit) {
+    mixed *t = rank_table(); int idx = 0;
+    for (int i = 0; i < sizeof(t); i++)
+        if (merit >= t[i]["merit"]) idx = i;
+    mapping out = copy(t[idx]);
+    out["index"] = idx;
+    out["next"] = idx + 1 < sizeof(t) ? t[idx + 1]["name"] : "";
+    out["need"] = idx + 1 < sizeof(t) ? t[idx + 1]["merit"] - merit : 0;
+    return out;
+}
+// 傭兵雇傭價【推斷】：50 + atk*2，上限 500 金幣（骨架經濟保護）
+int merc_hire_cost(mapping mon) {
+    int cost = 50 + to_int(mon["atk"]) * 2;
+    return cost > 500 ? 500 : cost;
+}

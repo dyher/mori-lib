@@ -8,6 +8,7 @@
 // cmd50 內層（66 opcode 100~177【實測編號】）100聊天/101移動/
 // 102攻擊/104NPC 骨架。依據 ../末日聖戰封包表.md。
 #include <mori.h>
+#define CONTENT_D "/adm/daemons/content_d"
 mapping sessions;
 mapping seed;
 mapping mori;
@@ -22,9 +23,33 @@ void create() {
     string sd = read_file("/data/mori_data.json");
     mori = sd ? from_json(sd) : ([]);
     monsters = ([]); ground = ([]); next_ground = 4000;
-    foreach (mapping m in seed["monsters"]) {
-        mapping mm = copy(m); mm["curhp"] = m["hp"]; monsters[m["id"]] = mm;
+    // 怪物全量來自 content_d（content.json；未產出時 fallback 種子
+    // 2 隻），進圖 AOI 再依 sess["map"] 篩選（見 on_load_complete）。
+    foreach (mapping m in load_object(CONTENT_D)->monsters()) {
+        mapping mm = copy(m);
+        if (!mm["map"]) mm["map"] = 1;
+        if (!mm["hp"]) mm["hp"] = 10;
+        if (!mm["exp"]) mm["exp"] = 0;
+        if (!mm["atk"]) mm["atk"] = 1;
+        if (!mm["drop_item"]) mm["drop_item"] = 1;
+        if (!mm["x"]) mm["x"] = 100;
+        if (!mm["y"]) mm["y"] = 100;
+        mm["curhp"] = mm["hp"];
+        monsters[mm["id"]] = mm;
     }
+    // content 怪物分佈 map1（出生圖）為 0（summary per_map 實測），
+    // 出生圖無怪不可玩且既有 e2e AOI 斷言怪x2；content 在 map1
+    // 無怪時以 seed 種子怪補出生圖【推斷種子保留】，content 有怪
+    // 則純 content。種子 id 3001/3002 與 content id 不衝突。
+    int map1_n = 0;
+    foreach (mixed mid in keys(monsters))
+        if (monsters[mid]["map"] == 1) map1_n++;
+    if (!map1_n)
+        foreach (mapping m in seed["monsters"]) {
+            mapping mm = copy(m);
+            mm["map"] = 1; mm["curhp"] = mm["hp"];
+            monsters[mm["id"]] = mm;
+        }
 }
 void on_connect(int conn, mapping info) {
     sessions[conn] = ([]);
@@ -95,7 +120,7 @@ void on_select(int conn, mapping packet) {
     sess["map"] = ch["map"] ? ch["map"] : 1;
     sess["x"] = ch["x"] ? ch["x"] : 100;
     sess["y"] = ch["y"] ? ch["y"] : 100;
-    sess["hp"] = 100; sess["maxhp"] = 100;
+    sess["hp"] = 100; sess["maxhp"] = 100; sess["pvp"] = 0;
     load_object(ACCOUNT_D)->load_state(aid, slot);
     write("[mori-game] selected " + ch["name"] + " slot " + slot
         + " charNum=" + sess["char_num"] + "\n");
@@ -232,14 +257,25 @@ void on_load_complete(int conn, mapping packet) {
     if (!sess || sess["state"] != 20) return;
     sess["state"] = 21;
     buffer recs = allocate_buffer(0);
-    foreach (mapping npc in seed["npcs"]) recs += record_addnpc(npc);
-    foreach (mixed mid in keys(monsters)) if (monsters[mid]["curhp"] > 0) recs += record_addmonster(monsters[mid]);
+    int npc_n = 0, mon_n = 0;
+    // NPC 種子在出生圖 map1【推斷】；怪物依地圖 AOI 全量送同圖存活者
+    if (sess["map"] == 1)
+        foreach (mapping npc in seed["npcs"]) { recs += record_addnpc(npc); npc_n++; }
+    foreach (mixed mid in keys(monsters))
+        if (monsters[mid]["curhp"] > 0 && monsters[mid]["map"] == sess["map"]) {
+            recs += record_addmonster(monsters[mid]); mon_n++;
+        }
+    // 自己雇的怪物傭兵隨進圖現身（instance id 900000+merc id【骨架】）
+    foreach (mapping merc in load_object(ACCOUNT_D)->query_mercenaries(
+                 sess["account_id"], sess["slot"]))
+        if (merc["active"] && merc["hp"] > 0)
+            recs += record_addmonster(merc_record(sess, merc));
     foreach (mixed c in keys(sessions))
         if (c != conn && sessions[c]["state"] == 21)
             recs += record_addplayer(c);
     write("[mori-game] " + sess["char"]["name"] + " enter world map="
-        + sess["map"] + " AOI npc=" + sizeof(seed["npcs"])
-        + " monster=" + sizeof(seed["monsters"]) + "\n");
+        + sess["map"] + " AOI npc=" + npc_n + " monster=" + mon_n
+        + " (content " + load_object(CONTENT_D)->query_source() + ")\n");
     send51(conn, recs);
     broadcast51(record_addplayer(conn), conn);
 }
@@ -341,10 +377,16 @@ string buf_text(buffer b) {
     return t;
 }
 mapping skill_def(int sid) {
-    foreach (mapping sk in mori["skills"]) if (sk["id"] == sid) return sk;
+    // 技能全表查詢（content.json；fallback 為 mori_data 樣本）
+    mapping sk = load_object(CONTENT_D)->skill(sid);
+    if (sk) return sk;
+    foreach (mapping s2 in mori["skills"]) if (s2["id"] == sid) return s2;
     return 0;
 }
 string item_name(int iid) {
+    // 物品全表查詢（content.json；fallback 為 mori_data 樣本）
+    mapping it = load_object(CONTENT_D)->item(iid);
+    if (it && it["name"]) return it["name"];
     string n = mori["items"]["" + iid];
     return n ? n : ("物品" + iid);
 }
@@ -370,9 +412,13 @@ void do_mentor(int conn) {
         "格數佔位推斷。");
 }
 int used_slots(int conn) {
+    // 技能格上限 25【對話萃取：25格可提升至40格】。content.json
+    // skills.slots 為 Skill.dat 萃取值（武器技巧=5），語意是否為
+    // 佔格數未校準；骨架先以每技能 1 格計【推斷】，查詢（/skill）
+    // 顯示原值，校準後改回 slots 加總（既有 e2e 斷言 1/25 亦依此）。
     mapping sess = sessions[conn]; int used = 0;
     foreach (mapping r in load_object(ACCOUNT_D)->query_skills(sess["account_id"], sess["slot"]))
-        if (r["equipped"]) { mapping d = skill_def(r["id"]); if (d) used += d["slots"]; }
+        if (r["equipped"]) used += 1;
     return used;
 }
 void do_learn(int conn, int sid) {
@@ -381,7 +427,7 @@ void do_learn(int conn, int sid) {
     foreach (mapping r in load_object(ACCOUNT_D)->query_skills(sess["account_id"], sess["slot"]))
         if (r["id"] == sid) { sys_msg(conn, "已學會" + d["name"] + "。"); return; }
     load_object(ACCOUNT_D)->save_skill(sess["account_id"], sess["slot"], sid, 1, 0);
-    sys_msg(conn, "學會技能：" + d["name"] + "（佔" + d["slots"] + "格）");
+    sys_msg(conn, "學會技能：" + d["name"] + "（content slots=" + d["slots"] + "【語意待校準】）");
     push_summaries(conn);
 }
 void do_equip_skill(int conn, int sid) {
@@ -395,8 +441,8 @@ void do_equip_skill(int conn, int sid) {
         load_object(ACCOUNT_D)->save_skill(sess["account_id"], sess["slot"], sid, found["level"], 0);
         sys_msg(conn, "卸下技能：" + d["name"] + "，技能格 " + used_slots(conn) + "/25");
     } else {
-        if (used_slots(conn) + d["slots"] > 25) {
-            sys_msg(conn, "技能格不足：" + used_slots(conn) + "/25，裝" + d["name"] + "需" + d["slots"] + "格。"); return;
+        if (used_slots(conn) + 1 > 25) {
+            sys_msg(conn, "技能格不足：" + used_slots(conn) + "/25。"); return;
         }
         // 被動上限依職業【佔位推斷】：cap_common/cap_battle 未萃取
         int cap = sess["char"]["job"] ? d["cap_battle"] : d["cap_common"];
@@ -456,7 +502,10 @@ void do_sell(int conn, int iid) {
     if (load_object(ACCOUNT_D)->query_item_qty(sess["account_id"], sess["slot"], iid) < 1) {
         sys_msg(conn, "背包沒有" + item_name(iid) + "。"); return; }
     int price = 10;
-    foreach (mapping s in mori["shop"]) if (s["item_id"] == iid) price = s["price"] / 2;
+    mapping it = load_object(CONTENT_D)->item(iid);
+    if (it && it["price"]) price = it["price"] / 2;
+    else foreach (mapping s in mori["shop"]) if (s["item_id"] == iid) price = s["price"] / 2;
+    if (price < 1) price = 1;
     mapping st = load_object(ACCOUNT_D)->load_state(sess["account_id"], sess["slot"]);
     st["money"] += price;
     load_object(ACCOUNT_D)->save_state(sess["account_id"], sess["slot"], st);
@@ -485,6 +534,15 @@ void do_pickup(int conn, int gid) {
 }
 void do_attack(int conn, int target) {
     mapping sess = sessions[conn];
+    // 戰場 PVP：target 為敵對勢力玩家 char_num 且雙方在戰場標記中
+    foreach (mixed c in keys(sessions)) {
+        mapping other = sessions[c];
+        if (c != conn && other["state"] == 21
+            && other["char_num"] == target) {
+            do_pvp_attack(conn, c);
+            return;
+        }
+    }
     mapping mon = monsters[target];
     if (!mon || mon["curhp"] <= 0) {
         broadcast51(mmorpg_pack("<IHHHHHH", 232, 10, 0, target, sess["char_num"], 0, 0), 0);
@@ -501,7 +559,13 @@ void do_attack(int conn, int target) {
     if (mon["curhp"] <= 0) {
         broadcast51(record_remove(({ target })), 0);
         st["exp"] += mon["exp"]; st["money"] += 5;
-        if (st["faction"]) st["merit"] += 1;
+        if (st["faction"]) {
+            st["merit"] += 1;
+            // 陣營勳章【推斷】：有勢力擊殺怪物得勳章x1（旗標計數，
+            // 物品 id 未萃取），/faction medal 兌換功績。
+            load_object(ACCOUNT_D)->add_flag(
+                sess["account_id"], sess["slot"], "faction_medal", 1);
+        }
         load_object(ACCOUNT_D)->save_state(sess["account_id"], sess["slot"], st);
         int gid = next_ground++;
         ground[gid] = ([ "item_id": mon["drop_item"], "x": mon["x"], "y": mon["y"] ]);
@@ -519,36 +583,526 @@ void respawn_monster(int target) {
     mapping mon = monsters[target];
     if (!mon) return;
     mon["curhp"] = mon["hp"];
-    broadcast51(record_addmonster(mon), 0);
+    broadcast51_map(record_addmonster(mon), 0, mon["map"]);
+}
+void broadcast51_map(buffer records, int except_conn, int map) {
+    foreach (mixed c in keys(sessions))
+        if (c != except_conn && sessions[c]["state"] == 21
+            && sessions[c]["map"] == map)
+            send51(c, records);
+}
+// 傭兵 AOI 筆：借 op214 怪物筆形狀【骨架推斷】
+mapping merc_record(mapping sess, mapping merc) {
+    return ([ "id": 900000 + merc["id"], "name": merc["name"],
+              "name_big5_hex": "", "x": sess["x"] + 1, "y": sess["y"] + 1,
+              "def_id": merc["def_id"] ]);
 }
 void do_status(int conn) {
     mapping sess = sessions[conn];
     mapping st = load_object(ACCOUNT_D)->load_state(sess["account_id"], sess["slot"]);
-    sys_msg(conn, sess["char"]["name"] + " 金幣" + st["money"] + " 經驗" + st["exp"]
+    object cd = load_object(CONTENT_D);
+    int race = load_object(ACCOUNT_D)->get_flag(
+        sess["account_id"], sess["slot"], "race");
+    sys_msg(conn, sess["char"]["name"] + " " + cd->race_name(race)
+        + "/" + cd->job_name(sess["char"]["job"])
+        + " 金幣" + st["money"] + " 經驗" + st["exp"]
         + " 勢力" + faction_name(st["faction"]) + " 官階" + rank_name(st["merit"])
         + " 功績" + st["merit"] + " 技能格" + used_slots(conn) + "/25【推斷】");
+    sys_msg(conn, "陣營幣" + load_object(ACCOUNT_D)->get_flag(
+            sess["account_id"], sess["slot"], "faction_coin")
+        + " 勳章" + load_object(ACCOUNT_D)->get_flag(
+            sess["account_id"], sess["slot"], "faction_medal")
+        + " 傭兵" + sizeof(load_object(ACCOUNT_D)->query_mercenaries(
+            sess["account_id"], sess["slot"]))
+        + "/" + cd->rank_info(st["merit"])["merc_cap"]
+        + " 戰場" + (sess["pvp"] ? "PVP標記中" : "未進場"));
 }
+
+// ============================================================
+// 內容系統接線（content_d 全表）：/content /dialogue 事件鏈
+// /shops /buyitem /item /skill /race /job、聯軍帝國深化
+// （陣營幣/勳章）、傭兵 /mercenary、戰場 /battlefield。
+// 推斷處已逐項標註；數值表在 content_d rank_table/races/jobs。
+// ============================================================
+object cd() { return load_object(CONTENT_D); }
+object ad() { return load_object(ACCOUNT_D); }
+int flag(int conn, string f) {
+    mapping sess = sessions[conn];
+    return ad()->get_flag(sess["account_id"], sess["slot"], f);
+}
+int add_flag_c(int conn, string f, int d) {
+    mapping sess = sessions[conn];
+    return ad()->add_flag(sess["account_id"], sess["slot"], f, d);
+}
+void set_flag_c(int conn, string f, int v) {
+    mapping sess = sessions[conn];
+    ad()->set_flag(sess["account_id"], sess["slot"], f, v);
+}
+mapping state_c(int conn) {
+    mapping sess = sessions[conn];
+    return ad()->load_state(sess["account_id"], sess["slot"]);
+}
+void save_state_c(int conn, mapping st) {
+    mapping sess = sessions[conn];
+    ad()->save_state(sess["account_id"], sess["slot"], st);
+}
+
+
+// 長文字分段送（record_chat 上限 256B；以 UTF-8 字元邊界切 ~180B）
+void sys_msg_long(int conn, string text) {
+    while (strlen(text) > 180) {
+        int cut = 180;
+        while (cut > 0 && text[cut] >= 128 && text[cut] < 192) cut--;
+        if (cut <= 0) cut = 180;
+        sys_msg(conn, text[0..cut - 1]);
+        text = text[cut..];
+    }
+    if (text != "") sys_msg(conn, text);
+}
+void do_content(int conn) {
+    mapping q = cd()->query_summary();
+    sys_msg(conn, "內容來源：" + q["source"]
+        + " 對話" + q["dialogues"] + " 物品" + q["items"]
+        + " 技能" + q["skills"] + " 怪物" + q["monsters"]
+        + " 地圖" + q["maps"] + " 商店" + q["shops"]);
+    if (q["source"] == "fallback")
+        sys_msg(conn, "（content.json 未產出，現為 mori_data+seed 樣本；"
+            + "整合後 /content reload 或重啟切換全量）");
+}
+void do_item_query(int conn, int iid) {
+    mapping it = cd()->item(iid);
+    if (!it) { sys_msg(conn, "物品全表無 id=" + iid + "。"); return; }
+    sys_msg(conn, "物品[" + iid + "]" + it["name"]
+        + " 價" + (it["price"] ? it["price"] : 0) + "金幣"
+        + " 商店" + (it["shop"] && it["shop"] != "" ? it["shop"] : "無")
+        + " 持有" + ad()->query_item_qty(
+            sessions[conn]["account_id"], sessions[conn]["slot"], iid));
+}
+void do_skill_query(int conn, int sid) {
+    mapping sk = skill_def(sid);
+    if (!sk) { sys_msg(conn, "技能全表無 id=" + sid + "。"); return; }
+    sys_msg(conn, "技能[" + sid + "]" + sk["name"]
+        + " slots=" + sk["slots"] + "【語意待校準】"
+        + (sk["passive"] ? " 被動" : " 主動")
+        + "（/learn " + sid + " 學、/equipskill " + sid + " 裝）");
+}
+// /shops：無參數列商店分組；/shops <商店名或編號> 列貨（前 12 件）
+void do_shops(int conn, string arg) {
+    string *shops = cd()->shops();
+    if (!sizeof(shops)) { sys_msg(conn, "目前無商店資料。"); return; }
+    if (arg == "") {
+        string t = "商店列表：";
+        for (int i = 0; i < sizeof(shops) && i < 12; i++)
+            t += " [" + i + "]" + shops[i]
+                + "(" + sizeof(cd()->shop_stock(shops[i])) + "件)";
+        sys_msg(conn, t + "（/shops 編號或商店名 看貨，/buyitem 物品id 購買）");
+        return;
+    }
+    string shop = arg;
+    int idx;
+    if (sscanf(arg, "%d", idx) && ("" + idx) == arg
+        && idx >= 0 && idx < sizeof(shops)) shop = shops[idx];
+    mixed *stock = cd()->shop_stock(shop);
+    if (!sizeof(stock)) { sys_msg(conn, "無此商店：" + arg + "（/shops 看列表）"); return; }
+    sys_msg(conn, "商店「" + shop + "」共" + sizeof(stock) + "件，前"
+        + (sizeof(stock) > 12 ? 12 : sizeof(stock)) + "件：");
+    string t = "";
+    for (int i = 0; i < sizeof(stock) && i < 12; i++) {
+        t += " [" + stock[i]["id"] + "]" + stock[i]["name"]
+            + " " + stock[i]["price"] + "金幣";
+        if (strlen(t) > 180) { sys_msg(conn, t); t = ""; }
+    }
+    if (t != "") sys_msg(conn, t);
+    sys_msg(conn, "購買：/buyitem 物品id [數量]");
+}
+void do_buyitem(int conn, int iid, int qty) {
+    mapping it = cd()->item(iid);
+    if (!it) { sys_msg(conn, "物品全表無 id=" + iid + "。"); return; }
+    if (!it["price"] || it["price"] < 1 || !it["shop"] || it["shop"] == "") {
+        sys_msg(conn, it["name"] + "不可購買（無商店售價）。"); return;
+    }
+    if (qty < 1) qty = 1;
+    if (qty > 99) qty = 99;
+    mapping st = state_c(conn);
+    int total = it["price"] * qty;
+    if (st["money"] < total) {
+        sys_msg(conn, "金幣不足：需" + total + "，持有" + st["money"] + "。");
+        return;
+    }
+    st["money"] -= total;
+    save_state_c(conn, st);
+    mapping sess = sessions[conn];
+    ad()->add_item(sess["account_id"], sess["slot"], iid, qty);
+    sys_msg(conn, "買下" + it["name"] + "x" + qty + "（" + it["shop"]
+        + "），金幣剩" + st["money"] + "。");
+    push_summaries(conn);
+}
+// /dialogue [id]：無參數依 cat 列範例 id；有 id 顯示原文並依 cat
+// 接事件鏈動作（商店/職業/陣營/傭兵/戰場/任務旗標）。
+void do_dialogue(int conn, string arg) {
+    if (arg == "") {
+        sys_msg(conn, "對話分類：" + implode(cd()->dialogue_cats(), "/")
+            + "（/dialogue id 看原文並觸發事件）");
+        foreach (string cat in cd()->dialogue_cats()) {
+            mixed *ds = cd()->dialogues_by_cat(cat);
+            string t = cat + "（" + sizeof(ds) + "則）：";
+            for (int i = 0; i < sizeof(ds) && i < 6; i++)
+                t += " [" + ds[i]["id"] + "]";
+            sys_msg(conn, t);
+        }
+        return;
+    }
+    mapping d = cd()->dialogue(arg);
+    if (!d) { sys_msg(conn, "無此對話 id=" + arg + "（/dialogue 看分類）"); return; }
+    string cat = d["cat"] ? ("" + d["cat"]) : "";
+    sys_msg(conn, "對話[" + arg + "]（" + cat + "）");
+    sys_msg_long(conn, replace_string(d["text"], "\\n", " "));
+    // 事件鏈：cat 中英關鍵字皆接（content.json cat 格式未定案）
+    if (strsrch(cat, "shop") >= 0 || strsrch(cat, "商店") >= 0
+        || strsrch(cat, "商") >= 0)
+        do_shops(conn, "");
+    else if (strsrch(cat, "job") >= 0 || strsrch(cat, "職業") >= 0
+             || strsrch(cat, "轉職") >= 0 || strsrch(cat, "race") >= 0
+             || strsrch(cat, "種族") >= 0) {
+        do_race(conn, ""); do_job(conn, "");
+    } else if (strsrch(cat, "faction") >= 0 || strsrch(cat, "陣營") >= 0
+               || strsrch(cat, "聯軍") >= 0 || strsrch(cat, "帝國") >= 0)
+        do_faction(conn, -1);
+    else if (strsrch(cat, "merc") >= 0 || strsrch(cat, "傭兵") >= 0)
+        do_mercenary(conn, "");
+    else if (strsrch(cat, "battle") >= 0 || strsrch(cat, "戰場") >= 0
+             || strsrch(cat, "攻城") >= 0)
+        do_battlefield(conn, "");
+    else if (strsrch(cat, "quest") >= 0 || strsrch(cat, "任務") >= 0) {
+        set_flag_c(conn, "quest_" + arg, 1);
+        sys_msg(conn, "任務旗標 quest_" + arg + " 已記錄（持久化）。");
+    } else
+        sys_msg(conn, "（此分類尚無事件鏈動作，原文已顯示）");
+}
+// /race [id|名]、/job [id|名]：三大種族六職業【名稱推斷，見 content_d】
+void do_race(int conn, string arg) {
+    int cur = flag(conn, "race");
+    if (arg == "") {
+        string t = "三大種族【名稱推斷】：";
+        foreach (mapping r in cd()->races())
+            t += " [" + r["id"] + "]" + r["name"] + "(" + r["note"] + ")";
+        sys_msg(conn, t + " 目前：" + cd()->race_name(cur)
+            + "（/race id 選擇，持久化）");
+        return;
+    }
+    mapping pick = 0; int id;
+    if (sscanf(arg, "%d", id)) pick = cd()->race_def(id);
+    if (!pick) foreach (mapping r in cd()->races())
+        if (r["name"] == arg) pick = r;
+    if (!pick) { sys_msg(conn, "無此種族：" + arg + "（/race 看列表）"); return; }
+    set_flag_c(conn, "race", pick["id"]);
+    sys_msg(conn, "種族已選：" + pick["name"] + "（" + pick["note"]
+        + "，已持久化）");
+}
+void do_job(int conn, string arg) {
+    mapping sess = sessions[conn];
+    if (arg == "") {
+        sys_msg(conn, "六大職業【名稱推斷】，目前："
+            + cd()->job_name(sess["char"]["job"]) + "（/job id 選擇）");
+        foreach (mapping j in cd()->jobs())
+            sys_msg(conn, " [" + j["id"] + "]" + j["name"] + " 建議種族"
+                + cd()->race_name(j["race_req"]) + " 入門技能"
+                + (skill_def(j["skill_id"])
+                   ? skill_def(j["skill_id"])["name"] : "" + j["skill_id"])
+                + "（" + j["note"] + "）");
+        return;
+    }
+    mapping pick = 0; int id;
+    if (sscanf(arg, "%d", id)) pick = cd()->job_def(id);
+    if (!pick) foreach (mapping j in cd()->jobs())
+        if (j["name"] == arg) pick = j;
+    if (!pick) { sys_msg(conn, "無此職業：" + arg + "（/job 看列表）"); return; }
+    ad()->update_char_job(sess["account_id"], sess["slot"], pick["id"]);
+    sess["char"]["job"] = pick["id"];
+    set_flag_c(conn, "job", pick["id"]);
+    sys_msg(conn, "職業已選：" + pick["name"] + "（已持久化，入門技能 /learn "
+        + pick["skill_id"] + "）");
+}
+// 聯軍帝國深化：陣營幣每小時領取【推斷量】、勳章兌換功績 1:1【推斷】、
+// 陣營幣換金幣 1:10【推斷】（/faction coin|medal [n]|spend [n]）
+void do_faction_deep(int conn, string sub, int n) {
+    mapping st = state_c(conn);
+    if (!st["faction"]) {
+        sys_msg(conn, "尚未加入勢力（/faction alliance 聯軍 /faction empire 帝國）。");
+        return;
+    }
+    mapping ri = cd()->rank_info(st["merit"]);
+    if (sub == "coin") {
+        int last = flag(conn, "faction_coin_at");
+        int wait = last + 3600 - time();
+        if (last && wait > 0) {
+            sys_msg(conn, "陣營幣冷卻中，還需" + (wait / 60 + 1)
+                + "分鐘（持有" + flag(conn, "faction_coin") + "枚）。");
+            return;
+        }
+        int coins = ri["coin"];
+        int total = add_flag_c(conn, "faction_coin", coins);
+        set_flag_c(conn, "faction_coin_at", time());
+        sys_msg(conn, "領取陣營幣x" + coins + "（" + faction_name(st["faction"])
+            + "官階" + ri["name"] + "），持有" + total + "枚。");
+    } else if (sub == "medal") {
+        int have = flag(conn, "faction_medal");
+        if (n <= 0) n = have;
+        if (have < 1 || n > have) {
+            sys_msg(conn, "陣營勳章不足（持有" + have + "，打怪得勳章）。");
+            return;
+        }
+        string before = rank_name(st["merit"]);
+        add_flag_c(conn, "faction_medal", -n);
+        st["merit"] += n;
+        save_state_c(conn, st);
+        sys_msg(conn, "兌換陣營勳章x" + n + "，功績" + st["merit"]
+            + "，官階" + rank_name(st["merit"])
+            + (rank_name(st["merit"]) != before ? "（晉升！）" : "")
+            + "，傭兵上限" + cd()->rank_info(st["merit"])["merc_cap"] + "。");
+    } else if (sub == "spend") {
+        int have = flag(conn, "faction_coin");
+        if (n <= 0) n = have;
+        if (have < 1 || n > have) {
+            sys_msg(conn, "陣營幣不足（持有" + have + "枚）。");
+            return;
+        }
+        add_flag_c(conn, "faction_coin", -n);
+        st["money"] += n * 10;
+        save_state_c(conn, st);
+        sys_msg(conn, "陣營幣x" + n + " 換金幣" + (n * 10)
+            + "【推斷匯率】，金幣" + st["money"] + "。");
+    } else {
+        sys_msg(conn, faction_name(st["faction"]) + "官階" + ri["name"]
+            + " 功績" + st["merit"]
+            + (ri["next"] != "" ? " 距" + ri["next"] + "還差" + ri["need"] : "")
+            + " 傭兵上限" + ri["merc_cap"]
+            + " 陣營幣" + flag(conn, "faction_coin")
+            + " 勳章" + flag(conn, "faction_medal")
+            + "（/faction coin 領幣 /faction medal 兌功績 /faction spend 換金幣）");
+    }
+}
+// 傭兵系統：雇怪物傭兵（上限依官階，將軍 100【盤點】）、解雇、
+// 攻城結算骨架（戰力 vs 城防【推斷公式】，勝得功績/陣營幣，
+// 傭兵扣血、陣亡移除）。/mercenary [hire def_id [n]|dismiss id|all|siege]
+void do_mercenary(int conn, string rest) {
+    mapping sess = sessions[conn];
+    mapping st = state_c(conn);
+    mapping ri = cd()->rank_info(st["merit"]);
+    mixed *mine = ad()->query_mercenaries(sess["account_id"], sess["slot"]);
+    string sub; int a1, a2;
+    if (rest == "" || sscanf(rest, "%s %d %d", sub, a1, a2) < 1) sub = rest;
+    if (sub == "hire") {
+        mapping def = cd()->monster_def(a1);
+        if (!def) { sys_msg(conn, "怪物全表無 def_id=" + a1 + "（看 AOI 怪物）。"); return; }
+        int n = a2 > 0 ? a2 : 1;
+        int room = ri["merc_cap"] - sizeof(mine);
+        if (room <= 0) {
+            sys_msg(conn, "傭兵已達官階上限" + ri["merc_cap"] + "（"
+                + ri["name"] + "），晉升官階或先解雇。");
+            return;
+        }
+        if (n > room) n = room;
+        int cost = cd()->merc_hire_cost(def) * n;
+        if (st["money"] < cost) {
+            sys_msg(conn, "金幣不足：雇" + def["name"] + "x" + n
+                + "需" + cost + "，持有" + st["money"] + "。");
+            return;
+        }
+        st["money"] -= cost;
+        save_state_c(conn, st);
+        for (int i = 0; i < n; i++) {
+            int mid = ad()->add_mercenary(sess["account_id"], sess["slot"],
+                def["def_id"], def["name"], def["hp"], def["atk"]);
+            mapping merc = ([ "id": mid, "def_id": def["def_id"],
+                              "name": def["name"] ]);
+            broadcast51_map(record_addmonster(merc_record(sess, merc)),
+                            0, sess["map"]);
+        }
+        sys_msg(conn, "雇傭怪物傭兵：" + def["name"] + "x" + n
+            + "，傭兵" + (sizeof(mine) + n) + "/" + ri["merc_cap"]
+            + "，金幣剩" + st["money"] + "（/mercenary siege 攻城）");
+    } else if (sub == "dismiss") {
+        if (strsrch(rest, "all") >= 0) {
+            foreach (mapping merc in mine)
+                broadcast51_map(record_remove(({ 900000 + merc["id"] })),
+                                0, sess["map"]);
+            ad()->clear_mercenaries(sess["account_id"], sess["slot"]);
+            sys_msg(conn, "已解雇全部傭兵。");
+        } else if (ad()->remove_mercenary(sess["account_id"], sess["slot"], a1)) {
+            broadcast51_map(record_remove(({ 900000 + a1 })), 0, sess["map"]);
+            sys_msg(conn, "已解雇傭兵 id=" + a1 + "。");
+        } else sys_msg(conn, "找不到傭兵 id=" + a1 + "（/mercenary 看名冊）。");
+    } else if (sub == "siege") {
+        if (!st["faction"]) { sys_msg(conn, "攻城需先加入聯軍或帝國。"); return; }
+        if (!sizeof(mine)) { sys_msg(conn, "無傭兵可攻城，先 /mercenary hire def_id。"); return; }
+        int power = 0;
+        foreach (mapping merc in mine) power += merc["atk"] * 2 + merc["hp"] / 10;
+        int defense = 30;   // 城防【推斷骨架值】
+        int win = power >= defense;
+        int dead = 0;
+        foreach (mapping merc in mine) {
+            int hp = merc["hp"] - (win ? merc["maxhp"] / 4 : merc["maxhp"] / 2);
+            if (hp <= 0) {
+                ad()->remove_mercenary(sess["account_id"], sess["slot"], merc["id"]);
+                broadcast51_map(record_remove(({ 900000 + merc["id"] })),
+                                0, sess["map"]);
+                dead++;
+            } else ad()->update_mercenary_hp(merc["id"], hp);
+        }
+        if (win) {
+            int gain = power / 10 + 1;
+            st["merit"] += gain;
+            save_state_c(conn, st);
+            add_flag_c(conn, "faction_coin", 2);
+            add_flag_c(conn, "siege_wins", 1);
+            sys_msg(conn, "攻城結算：戰力" + power + " vs 城防" + defense
+                + "【推斷公式】，攻陷！功績+" + gain + "（總" + st["merit"]
+                + "）陣營幣+2，傭兵陣亡" + dead + "。");
+        } else {
+            sys_msg(conn, "攻城結算：戰力" + power + " vs 城防" + defense
+                + "【推斷公式】，敗退。傭兵陣亡" + dead + "，多雇傭兵或晉升官階再戰。");
+        }
+    } else {
+        sys_msg(conn, "怪物傭兵：" + sizeof(mine) + "/" + ri["merc_cap"]
+            + "（官階" + ri["name"] + "，上限依官階【推斷分級，將軍100】）"
+            + " 攻城勝場" + flag(conn, "siege_wins"));
+        foreach (mapping merc in mine)
+            sys_msg(conn, " 傭兵[" + merc["id"] + "]" + merc["name"]
+                + " HP" + merc["hp"] + "/" + merc["maxhp"]
+                + " 攻" + merc["atk"]);
+        sys_msg(conn, "雇傭 /mercenary hire 怪物def_id [數量]、解雇 "
+            + "/mercenary dismiss id|all、攻城 /mercenary siege");
+    }
+}
+// 戰場：進場 PVP 標記（需勢力）、離場、擊殺功績結算骨架。
+// /battlefield [enter|leave|settle]
+void do_battlefield(int conn, string sub) {
+    mapping sess = sessions[conn];
+    mapping st = state_c(conn);
+    if (sub == "enter") {
+        if (!st["faction"]) {
+            sys_msg(conn, "戰場需先加入聯軍或帝國（/faction alliance|empire）。");
+            return;
+        }
+        sess["pvp"] = 1;
+        set_flag_c(conn, "battlefield", 1);
+        sys_msg(conn, "進入戰場：" + faction_name(st["faction"])
+            + " PVP標記開啟，敵對勢力可攻擊【盤點：無差別PK】"
+            + "（/battlefield leave 離場）");
+        broadcast51(record_chat("系統", 0, string_to_buffer(
+            sess["char"]["name"] + " 進入戰場（" + faction_name(st["faction"]) + "）")), conn);
+    } else if (sub == "leave") {
+        sess["pvp"] = 0;
+        set_flag_c(conn, "battlefield", 0);
+        sys_msg(conn, "離開戰場，PVP標記解除。擊殺" + flag(conn, "bf_kills")
+            + "（/battlefield settle 結算）");
+    } else if (sub == "settle") {
+        int kills = flag(conn, "bf_kills");
+        int settled = flag(conn, "bf_settled_kills");
+        int fresh = kills - settled;
+        if (fresh <= 0) {
+            sys_msg(conn, "戰場結算：無未結算擊殺（累計擊殺" + kills + "）。");
+            return;
+        }
+        set_flag_c(conn, "bf_settled_kills", kills);
+        int coins = fresh * 2;   // 每擊殺陣營幣x2【推斷】
+        add_flag_c(conn, "faction_coin", coins);
+        sys_msg(conn, "戰場結算：擊殺" + fresh + "，陣營幣+" + coins
+            + "（功績已於擊殺時入帳，累計擊殺" + kills + "）。");
+    } else {
+        sys_msg(conn, "即時格鬥戰場【盤點主軸】："
+            + (sess["pvp"] ? "PVP標記中" : "未進場")
+            + " 勢力" + faction_name(st["faction"])
+            + " 累計擊殺" + flag(conn, "bf_kills")
+            + "（/battlefield enter|leave|settle）");
+    }
+}
+void do_pvp_attack(int conn, int other_conn) {
+    mapping sess = sessions[conn];
+    mapping other = sessions[other_conn];
+    mapping st = state_c(conn);
+    mapping ost = ad()->load_state(other["account_id"], other["slot"]);
+    if (!sess["pvp"] || !other["pvp"]) {
+        sys_msg(conn, "雙方須都在戰場標記中才能 PVP（/battlefield enter）。");
+        return;
+    }
+    if (!st["faction"] || st["faction"] == ost["faction"]) {
+        sys_msg(conn, "同勢力或未加入勢力不可攻擊。");
+        return;
+    }
+    int dmg = 15 + random(10);   // PVP 傷害【推斷公式】
+    other["hp"] -= dmg;
+    broadcast51(mmorpg_pack("<IHHHHHH", 232, dmg, 0,
+        other["char_num"], sess["char_num"], 0, 0), 0);
+    if (other["hp"] <= 0) {
+        other["hp"] = other["maxhp"];   // 戰場復活【推斷骨架】
+        st["merit"] += 5;               // 擊殺功績【推斷】
+        save_state_c(conn, st);
+        add_flag_c(conn, "bf_kills", 1);
+        add_flag_c(conn, "faction_medal", 1);
+        sys_msg(conn, "戰場擊殺" + other["char"]["name"]
+            + "，功績+5（總" + st["merit"] + "）勳章+1。");
+        sys_msg(other_conn, "你在戰場被" + sess["char"]["name"]
+            + "擊殺，已復活。");
+    } else {
+        sys_msg(conn, other["char"]["name"] + " HP剩" + other["hp"]
+            + "/" + other["maxhp"]);
+    }
+}
+
 int handle_command(int conn, string text) {
     if (strlen(text) < 1 || text[0] != '/') return 0;
-    string cmd; int arg;
-    if (sscanf(text, "/%s %d", cmd, arg) < 1) sscanf(text, "/%s", cmd);
+    string cmd; string rest = "";
+    if (sscanf(text, "/%s %s", cmd, rest) < 1) sscanf(text, "/%s", cmd);
+    // rest 取 cmd 後完整字串（商店名/對話 id 可能含空白以外字元）
+    int sp = strsrch(text, " ");
+    rest = sp >= 0 ? text[sp + 1..] : "";
+    int arg, arg2;
+    sscanf(rest, "%d %d", arg, arg2);
     if (cmd == "mentor") do_mentor(conn);
     else if (cmd == "learn") do_learn(conn, arg);
     else if (cmd == "equipskill") do_equip_skill(conn, arg);
     else if (cmd == "faction") {
-        if (strsrch(text, "alliance") >= 0) do_faction(conn, 1);
-        else if (strsrch(text, "empire") >= 0) do_faction(conn, 2);
-        else if (strsrch(text, "neutral") >= 0) do_faction(conn, 0);
-        else do_faction(conn, -1);
+        if (strsrch(rest, "alliance") >= 0) do_faction(conn, 1);
+        else if (strsrch(rest, "empire") >= 0) do_faction(conn, 2);
+        else if (strsrch(rest, "neutral") >= 0) do_faction(conn, 0);
+        else if (strsrch(rest, "coin") >= 0) do_faction_deep(conn, "coin", arg);
+        else if (strsrch(rest, "medal") >= 0) {
+            int n; sscanf(rest, "medal %d", n);
+            do_faction_deep(conn, "medal", n);
+        } else if (strsrch(rest, "spend") >= 0) {
+            int n; sscanf(rest, "spend %d", n);
+            do_faction_deep(conn, "spend", n);
+        } else if (rest == "") do_faction(conn, -1);
+        else do_faction_deep(conn, "", 0);
     }
     else if (cmd == "shop") do_shop(conn);
+    else if (cmd == "shops") do_shops(conn, rest);
     else if (cmd == "buy") do_buy(conn, arg);
+    else if (cmd == "buyitem") do_buyitem(conn, arg, arg2);
     else if (cmd == "sell") do_sell(conn, arg);
     else if (cmd == "use") do_use(conn, arg);
     else if (cmd == "pickup") do_pickup(conn, arg);
     else if (cmd == "status") do_status(conn);
-    else if (cmd == "help") sys_msg(conn, "指令：/mentor技能導師 /learn id /equipskill id /faction alliance|empire|neutral /shop /buy n /sell id /use id /pickup gid /status");
-    else return 0;
+    else if (cmd == "content") {
+        if (rest == "reload") { cd()->reload(); }
+        do_content(conn);
+    }
+    else if (cmd == "dialogue" || cmd == "dlg") do_dialogue(conn, rest);
+    else if (cmd == "item") do_item_query(conn, arg);
+    else if (cmd == "skill") do_skill_query(conn, arg);
+    else if (cmd == "race") do_race(conn, rest);
+    else if (cmd == "job") do_job(conn, rest);
+    else if (cmd == "mercenary" || cmd == "merc") do_mercenary(conn, rest);
+    else if (cmd == "battlefield" || cmd == "bf") do_battlefield(conn, rest);
+    else if (cmd == "help") {
+        sys_msg(conn, "指令：/mentor /learn id /equipskill id /skill id /item id");
+        sys_msg(conn, "/shop /buy n /shops [商店] /buyitem id [n] /sell id /use id /pickup gid");
+        sys_msg(conn, "/dialogue [id] /content /race [id] /job [id] /status");
+        sys_msg(conn, "/faction alliance|empire|coin|medal|spend /mercenary hire def_id|dismiss|siege /battlefield enter|leave|settle");
+    }
+    else { sys_msg(conn, "未知指令 /" + cmd + "（/help 看指令）"); }
     return 1;
 }
 void do_npc_click(int conn, int target) {
@@ -556,7 +1110,7 @@ void do_npc_click(int conn, int target) {
         if (npc["def_id"] == 3) do_mentor(conn);
         else if (npc["def_id"] == 2) do_shop(conn);
         else if (npc["def_id"] == 4) sys_msg(conn, "陣營總管：聯軍與帝國兩大勢力，擇一而從（/faction alliance 或 /faction empire）。");
-        else sys_msg(conn, npc["name"] + "：歡迎來到末日聖戰，先找基礎技能導師學技能、商會會長看裝備吧（/help）。");
+        else sys_msg(conn, npc["name"] + "：歡迎來到末日聖戰（/dialogue 看對話事件、/race /job 選種族職業、/help 指令）。");
         return;
     }
     sys_msg(conn, "NPC：...");

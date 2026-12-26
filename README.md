@@ -70,6 +70,20 @@ MORI_WWW_PORT（預設 18083，0 停用）/ MORI_WS_PORT（預設 5996，
    × login/game 實際 port）。port 覆寫時頁面可用
    `?ws=<ws_port>&loginPort=<login_port>` 指定。
 
+## 內容深化（2026-12-26）
+
+本體為末日聖戰；《巴哈姆特戰紀》是其改版，資料僅作改版
+對照推導（`../內容推導補充-巴哈姆特戰記.md`）。
+`tools/build_content.py` 萃取產 `data/content.json`
+（deterministic）：NPC 對話 2,118 段事件鏈（`/dialogue id`
+依分類接商店/職業/陣營/傭兵/戰場/任務）、物品 4,624 全表
+五商店（`/shops`、`/buyitem`）、技能有名 126、怪物 1,208 隻
+26 圖分佈（座標推斷、blk 真格）。三大種族六職業（`/race`
+`/job` 持久化）、聯軍/帝國陣營幣與勳章、怪物傭兵
+（`/mercenary`，上限依官階、將軍 100）攻城結算、戰場
+（`/battlefield` PVP 標記/結算）骨架接線，www 同步按鈕面板。
+驗證：`tools/mori_content_e2e.py` + 既有 client/ws e2e 全通。
+
 ## 內容種子（萃取來源）
 
 - NPC：新手導師/商會會長/基礎技能導師/陣營總管

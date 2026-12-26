@@ -110,6 +110,27 @@
       <button onclick="sendCmd('/faction empire')">加入帝國</button>
       <button onclick="sendCmd('/status')">狀態</button>
     </div>
+    <div style="display:flex;gap:4px;flex-wrap:wrap;margin:4px 0">
+      <button onclick="sendCmd('/content')">內容總覽</button>
+      <button onclick="sendCmd('/dialogue')">對話事件</button>
+      <button onclick="sendCmd('/shops')">商店列表</button>
+      <button onclick="sendCmd('/race')">三大種族</button>
+      <button onclick="sendCmd('/job')">六大職業</button>
+      <button onclick="sendCmd('/faction coin')">領陣營幣</button>
+      <button onclick="sendCmd('/faction medal')">勳章兌功績</button>
+      <button onclick="sendCmd('/mercenary')">怪物傭兵</button>
+      <button onclick="sendCmd('/mercenary siege')">攻城結算</button>
+      <button onclick="sendCmd('/battlefield enter')">進戰場</button>
+      <button onclick="sendCmd('/battlefield leave')">離戰場</button>
+      <button onclick="sendCmd('/battlefield settle')">戰場結算</button>
+    </div>
+    <div style="display:flex;gap:4px;margin:4px 0">
+      <input id="cmdArg" type="text" maxlength="40" placeholder="對話id/商店/物品id/傭兵def_id" style="flex:1">
+      <button onclick="sendCmd('/dialogue '+document.getElementById('cmdArg').value.trim())">對話</button>
+      <button onclick="sendCmd('/shops '+document.getElementById('cmdArg').value.trim())">看商店</button>
+      <button onclick="sendCmd('/buyitem '+document.getElementById('cmdArg').value.trim())">買物品</button>
+      <button onclick="sendCmd('/mercenary hire '+document.getElementById('cmdArg').value.trim())">雇傭兵</button>
+    </div>
     <div id="panel"><div class="empty">載入中…</div></div>
     <div id="chatLog"></div>
     <div id="chatRow">
@@ -119,7 +140,8 @@
     <div class="hint">移動：點格子或方向鍵 / WASD。點怪物攻擊、點 NPC 對話
       （基礎技能導師、商會會長裝備商店、陣營總管）。聊天指令 /help：
       /learn id 學技能、/equipskill id 裝技能格(25格【推斷】)、/buy n、
-      /sell id、/use id、/pickup gid、/faction alliance|empire。</div>
+      /sell id、/use id、/pickup gid、/faction alliance|empire|coin|medal、
+      /dialogue id、/shops、/buyitem id、/race、/job、/mercenary、/battlefield。</div>
     <div id="status"></div>
   </div>
 </div>
@@ -610,7 +632,7 @@ function renderPanel() {
   if (state.panel === "faction") {
     const d = document.createElement("div"); d.className = "item";
     d.textContent = "兩大勢力聯軍/帝國，官階小兵→將軍（門檻推斷）；"
-      + "怪物傭兵攻城與即時格鬥戰場為後批。按上方按鈕操作，結果在聊天區。";
+      + "陣營幣/勳章、怪物傭兵攻城、即時格鬥戰場已接線。按上方按鈕操作，結果在聊天區。";
     el.appendChild(d); return;
   }
   const conf = { inv: [state.inv, "背包是空的"],

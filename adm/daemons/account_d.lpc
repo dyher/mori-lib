@@ -94,6 +94,12 @@ int delete_char(int account_id, int slot) {
     if (!query_char(account_id, slot)) return 0;
     db_exec(db, "DELETE FROM chars WHERE account_id=" + account_id
         + " AND slot=" + slot);
+    // 連帶清內容狀態，避免同 slot 新角色繼承舊旗標/傭兵【骨架】
+    setup_state();
+    foreach (string tbl in ({ "char_state", "char_skills", "inventory",
+                              "char_flags", "mercenaries" }))
+        db_exec(db, "DELETE FROM " + tbl + " WHERE account_id="
+            + account_id + " AND slot=" + slot);
     return 1;
 }
 void update_char_pos(int account_id, int slot, int map, int x, int y) {
@@ -115,6 +121,19 @@ void setup_state() {
     db_exec(db, "CREATE TABLE IF NOT EXISTS inventory("
         "account_id INTEGER, slot INTEGER, item_id INTEGER,"
         "qty INTEGER DEFAULT 1, PRIMARY KEY(account_id,slot,item_id))");
+    // 內容系統（content_d/game_d）：任務/種族/陣營幣/勳章/戰場等
+    // key-value 旗標 + 怪物傭兵名冊，皆持久化。
+    db_exec(db, "CREATE TABLE IF NOT EXISTS char_flags("
+        "account_id INTEGER, slot INTEGER, flag TEXT,"
+        "value INTEGER DEFAULT 0, text TEXT DEFAULT '',"
+        "updated_at INTEGER DEFAULT 0,"
+        "PRIMARY KEY(account_id,slot,flag))");
+    db_exec(db, "CREATE TABLE IF NOT EXISTS mercenaries("
+        "id INTEGER PRIMARY KEY, account_id INTEGER, slot INTEGER,"
+        "def_id INTEGER, name TEXT, level INTEGER DEFAULT 1,"
+        "hp INTEGER DEFAULT 10, maxhp INTEGER DEFAULT 10,"
+        "atk INTEGER DEFAULT 1, hired_at INTEGER DEFAULT 0,"
+        "active INTEGER DEFAULT 1)");
 }
 mapping load_state(int aid, int slot) {
     setup_state();
@@ -178,4 +197,107 @@ int query_item_qty(int aid, int slot, int iid) {
     int rows = db_exec(db, "SELECT qty FROM inventory WHERE account_id="
         + aid + " AND slot=" + slot + " AND item_id=" + iid);
     return rows < 1 ? 0 : db_fetch(db, 1)[0];
+}
+
+// ---- 內容系統持久化：職業/旗標/傭兵（content_d 表定義，game_d 調用）----
+void update_char_job(int aid, int slot, int job) {
+    setup();
+    db_exec(db, "UPDATE chars SET job=" + job
+        + " WHERE account_id=" + aid + " AND slot=" + slot);
+}
+int valid_flag(string flag) {
+    if (!flag || flag == "" || strlen(flag) > 64) return 0;
+    if (strsrch(flag, "'") >= 0 || strsrch(flag, ";") >= 0
+        || strsrch(flag, " ") >= 0) return 0;
+    return 1;
+}
+int get_flag(int aid, int slot, string flag) {
+    setup_state();
+    if (!valid_flag(flag)) return 0;
+    int rows = db_exec(db, "SELECT value FROM char_flags"
+        " WHERE account_id=" + aid + " AND slot=" + slot
+        + " AND flag='" + esc(flag) + "'");
+    return rows < 1 ? 0 : db_fetch(db, 1)[0];
+}
+string get_flag_text(int aid, int slot, string flag) {
+    setup_state();
+    if (!valid_flag(flag)) return "";
+    int rows = db_exec(db, "SELECT text FROM char_flags"
+        " WHERE account_id=" + aid + " AND slot=" + slot
+        + " AND flag='" + esc(flag) + "'");
+    return rows < 1 ? "" : db_fetch(db, 1)[0];
+}
+int set_flag(int aid, int slot, string flag, int value) {
+    setup_state();
+    if (!valid_flag(flag)) return 0;
+    db_exec(db, "INSERT INTO char_flags(account_id,slot,flag,value,updated_at)"
+        " VALUES(" + aid + "," + slot + ",'" + esc(flag) + "',"
+        + value + "," + time() + ")"
+        " ON CONFLICT(account_id,slot,flag) DO UPDATE SET value="
+        + value + ",updated_at=" + time());
+    return 1;
+}
+int set_flag_text(int aid, int slot, string flag, string text) {
+    setup_state();
+    if (!valid_flag(flag)) return 0;
+    db_exec(db, "INSERT INTO char_flags(account_id,slot,flag,text,updated_at)"
+        " VALUES(" + aid + "," + slot + ",'" + esc(flag) + "','"
+        + esc(text) + "'," + time() + ")"
+        " ON CONFLICT(account_id,slot,flag) DO UPDATE SET text='"
+        + esc(text) + "',updated_at=" + time());
+    return 1;
+}
+int add_flag(int aid, int slot, string flag, int delta) {
+    int v = get_flag(aid, slot, flag) + delta;
+    set_flag(aid, slot, flag, v);
+    return v;
+}
+mapping query_flags(int aid, int slot) {
+    setup_state(); mapping out = ([]);
+    int rows = db_exec(db, "SELECT flag,value,text FROM char_flags"
+        " WHERE account_id=" + aid + " AND slot=" + slot + " ORDER BY flag");
+    for (int r = 1; r <= rows; r++) { mixed *row = db_fetch(db, r);
+        out[row[0]] = ([ "value": row[1], "text": row[2] ]); }
+    return out;
+}
+// 怪物傭兵名冊（上限依官階由 game_d/content_d 判，這裡只存取）
+mixed *query_mercenaries(int aid, int slot) {
+    setup_state(); mixed *out = ({});
+    int rows = db_exec(db, "SELECT id,def_id,name,level,hp,maxhp,atk,"
+        "hired_at,active FROM mercenaries WHERE account_id=" + aid
+        + " AND slot=" + slot + " ORDER BY id");
+    for (int r = 1; r <= rows; r++) { mixed *row = db_fetch(db, r);
+        out += ({ ([ "id": row[0], "def_id": row[1], "name": row[2],
+            "level": row[3], "hp": row[4], "maxhp": row[5],
+            "atk": row[6], "hired_at": row[7], "active": row[8] ]) }); }
+    return out;
+}
+int add_mercenary(int aid, int slot, int def_id, string name,
+                  int hp, int atk) {
+    setup_state();
+    db_exec(db, "INSERT INTO mercenaries(account_id,slot,def_id,name,"
+        "hp,maxhp,atk,hired_at) VALUES(" + aid + "," + slot + ","
+        + def_id + ",'" + esc(name) + "'," + hp + "," + hp + ","
+        + atk + "," + time() + ")");
+    int rows = db_exec(db, "SELECT MAX(id) FROM mercenaries"
+        " WHERE account_id=" + aid + " AND slot=" + slot);
+    return rows < 1 ? 0 : db_fetch(db, 1)[0];
+}
+int remove_mercenary(int aid, int slot, int merc_id) {
+    setup_state();
+    int rows = db_exec(db, "SELECT id FROM mercenaries WHERE id="
+        + merc_id + " AND account_id=" + aid + " AND slot=" + slot);
+    if (rows < 1) return 0;
+    db_exec(db, "DELETE FROM mercenaries WHERE id=" + merc_id
+        + " AND account_id=" + aid + " AND slot=" + slot);
+    return 1;
+}
+void clear_mercenaries(int aid, int slot) {
+    setup_state();
+    db_exec(db, "DELETE FROM mercenaries WHERE account_id=" + aid
+        + " AND slot=" + slot);
+}
+void update_mercenary_hp(int merc_id, int hp) {
+    setup_state();
+    db_exec(db, "UPDATE mercenaries SET hp=" + hp + " WHERE id=" + merc_id);
 }
